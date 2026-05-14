@@ -1,0 +1,691 @@
+\documentclass[11pt]{article}
+
+% Change "review" to "final" to generate the final (sometimes called camera-ready) version.
+% Change to "preprint" to generate a non-anonymous version with page numbers.
+\usepackage[review]{acl}
+
+% Standard package includes
+\usepackage{times}
+\usepackage{latexsym}
+
+% For proper rendering and hyphenation of words containing Latin characters (including in bib files)
+\usepackage[T1]{fontenc}
+% For Vietnamese characters
+% \usepackage[T5]{fontenc}
+% See https://www.latex-project.org/help/documentation/encguide.pdf for other character sets
+
+% This assumes your files are encoded as UTF8
+\usepackage[utf8]{inputenc}
+
+% This is not strictly necessary, and may be commented out,
+% but it will improve the layout of the manuscript,
+% and will typically save some space.
+\usepackage{microtype}
+
+% This is also not strictly necessary, and may be commented out.
+% However, it will improve the aesthetics of text in
+% the typewriter font.
+\usepackage{inconsolata}
+
+%Including images in your LaTeX document requires adding
+%additional package(s)
+
+\usepackage[pdftex]{graphicx}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{multirow}
+\usepackage{booktabs}
+\usepackage{wrapfig}
+
+\input{math_commands.tex}
+\allowdisplaybreaks
+
+
+
+% If the title and author information does not fit in the area allocated, uncomment the following
+%
+%\setlength\titlebox{<dim>}
+%
+% and set <dim> to something 5cm or larger.
+
+\title{SimplexLoRA: Dynamic Rank Updating via Alternating Minimization with Simplex Projection}
+
+% Author information can be set in various styles:
+% For several authors from the same institution:
+% \author{Author 1 \and ... \and Author n \\
+%         Address line \\ ... \\ Address line}
+% if the names do not fit well on one line use
+%         Author 1 \\ {\bf Author 2} \\ ... \\ {\bf Author n} \\
+% For authors from different institutions:
+% \author{Author 1 \\ Address line \\  ... \\ Address line
+%         \And  ... \And
+%         Author n \\ Address line \\ ... \\ Address line}
+% To start a separate ``row'' of authors use \AND, as in
+% \author{Author 1 \\ Address line \\  ... \\ Address line
+%         \AND
+%         Author 2 \\ Address line \\ ... \\ Address line \And
+%         Author 3 \\ Address line \\ ... \\ Address line}
+
+\author{First Author \\
+  Affiliation / Address line 1 \\
+  Affiliation / Address line 2 \\
+  Affiliation / Address line 3 \\
+  \texttt{email@domain} \\\And
+  Second Author \\
+  Affiliation / Address line 1 \\
+  Affiliation / Address line 2 \\
+  Affiliation / Address line 3 \\
+  \texttt{email@domain} \\}
+
+%\author{
+%  \textbf{First Author\textsuperscript{1}},
+%  \textbf{Second Author\textsuperscript{1,2}},
+%  \textbf{Third T. Author\textsuperscript{1}},
+%  \textbf{Fourth Author\textsuperscript{1}},
+%\\
+%  \textbf{Fifth Author\textsuperscript{1,2}},
+%  \textbf{Sixth Author\textsuperscript{1}},
+%  \textbf{Seventh Author\textsuperscript{1}},
+%  \textbf{Eighth Author \textsuperscript{1,2,3,4}},
+%\\
+%  \textbf{Ninth Author\textsuperscript{1}},
+%  \textbf{Tenth Author\textsuperscript{1}},
+%  \textbf{Eleventh E. Author\textsuperscript{1,2,3,4,5}},
+%  \textbf{Twelfth Author\textsuperscript{1}},
+%\\
+%  \textbf{Thirteenth Author\textsuperscript{3}},
+%  \textbf{Fourteenth F. Author\textsuperscript{2,4}},
+%  \textbf{Fifteenth Author\textsuperscript{1}},
+%  \textbf{Sixteenth Author\textsuperscript{1}},
+%\\
+%  \textbf{Seventeenth S. Author\textsuperscript{4,5}},
+%  \textbf{Eighteenth Author\textsuperscript{3,4}},
+%  \textbf{Nineteenth N. Author\textsuperscript{2,5}},
+%  \textbf{Twentieth Author\textsuperscript{1}}
+%\\
+%\\
+%  \textsuperscript{1}Affiliation 1,
+%  \textsuperscript{2}Affiliation 2,
+%  \textsuperscript{3}Affiliation 3,
+%  \textsuperscript{4}Affiliation 4,
+%  \textsuperscript{5}Affiliation 5
+%\\
+%  \small{
+%    \textbf{Correspondence:} \href{mailto:email@domain}{email@domain}
+%  }
+%}
+
+\begin{document}
+\maketitle
+\begin{abstract}
+    The success of large language models in real-world applications relies on parameter-efficient fine-tuning methods such as Low-Rank Adaptation (\texttt{LoRA}), which inserts compact, trainable adapters into selected layers. In this paper, we propose \texttt{SimplexLoRA}, a \texttt{LoRA} variant that adaptively adjusts adapter ranks during fine-tuning based on their learned importance. Unlike standard \texttt{LoRA}, which employs a fixed rank across all layers, \texttt{SimplexLoRA} optimizes adapter weights on a probabilistic simplex, dynamically allocating capacity where it is most beneficial without increasing the overall parameter budget. We evaluate \texttt{SimplexLoRA} on a diverse set of language understanding and reasoning tasks using DeBERTaV3, Llama~3.1~8B, and Qwen3-8B models. Our results show that \texttt{SimplexLoRA} consistently matches or outperforms standard \texttt{LoRA} and recent adaptive baselines. Our code is available at \url{https://anonymous.4open.science/r/SimplexLoRA-D4BC}.
+\end{abstract}
+
+\section{Introduction}\label{introduction}
+    Large language models play a central role in modern machine learning and AI research \citep{raffel2020exploring, sanh2021multitask}, with fine-tuning techniques rapidly evolving in recent years \citep{lester2021power}. Among them, \texttt{LoRA} \citep{hu2021lora} has become one of the most widely used approaches due to its efficiency and low adaptation cost. In \texttt{LoRA}, weight updates are parameterized as
+    \begin{align*}
+        \displaystyle \mW' = \displaystyle \mW^0 + \Delta \displaystyle \mW = \displaystyle \mW^0 + \displaystyle \mA \displaystyle \mB,
+    \end{align*}
+    where $\displaystyle \mW^0 \in \displaystyle \R^{m\times d}$ is a pre-trained weight matrix, $\displaystyle \mA \in \displaystyle \R^{m\times r}, \displaystyle \mB \in \displaystyle \R^{r\times d}$ are trainable parameters with $r \ll m, d$. This approach achieves low inference overhead and substantially reduces memory during fine-tuning.
+
+    \begin{figure}[t]
+        \centering
+        \includegraphics[width=\columnwidth]{figures/simplex-proj-image.pdf}
+        \caption{\texttt{SimplexLoRA} framework. The importance weights for each adapter are constrained to an n-scaled simplex, enabling dynamic allocation of a  rank budget across layers.}
+        \label{fig:simplex_lora}
+    \end{figure}
+    Despite its efficiency, standard \texttt{LoRA} uses a fixed rank across all layers, which ignores differences in layer-wise convergence and representation learning. Existing adaptive rank allocation methods attempt to address this issue, however they suffer from the following critical drawbacks: (i) a substantial increase in the number of trainable parameters during fine-tuning \citep{aroma}, (ii) non-negligible inference-time overhead caused by dynamic pruning or gating mechanisms \citep{zhang2025more}, and (iii) deviations from the standard \texttt{LoRA} pipeline that hinder full compatibility and ease of deployment \citep{zhang2023adalora}.  A detailed survey of related approaches is provided in Appendix~\ref{appendix:related_work}.
+    
+    To address this limitation, we propose \texttt{SimplexLoRA}, an adaptive rank allocation method for \texttt{LoRA}.
+    Ranks are learned during a short warm-up phase and then frozen, preserving the standard \texttt{LoRA} training pipeline.
+    Specifically, we introduce an importance weight for each of the $n$ trainable \texttt{LoRA} adapters, with all weights being non-negative and summing to $n$, i.e., lying on a simplex, which enforces a fixed parameter budget and motivates the name \texttt{SimplexLoRA}.
+
+    % A parameter budget comparable to standard \texttt{LoRA} is enforced via simplex projection. 
+    Our method has the following key properties:
+    
+    $\bullet$ \texttt{LoRA} adapter ranks are learned automatically during fine-tuning.
+
+    $\bullet$ Simplex-constrained importance weights enforce a fixed \texttt{LoRA} parameter budget.
+    
+    $\bullet$ Early-fixed rank allocation ensures \texttt{LoRA} compatibility.
+
+    $\bullet$ Almost no additional computational overhead is introduced during training or inference.
+
+\section{\texttt{SimplexLoRA} Framework}\label{sec:simplex_lora}
+    % Guided by the related work surveyed in Appendix~\ref{appendix:related_work} and the theoretical analysis presented in Appendix~\ref{appendix:theory}, we introduce an algorithm that extends the conventional \texttt{LoRA} framework by adaptively scaling the contribution of individual adapters.
+
+    For the existing \texttt{LoRA} method, we introduce a set of trainable parameters that act as layer-wise scaling factors for the $i$-th LoRA adapter. This modification can be reformulated as follows:
+    \begin{align*}
+        \displaystyle \mW_i^0 + \displaystyle \mA_i \displaystyle \mB_i \rightarrow \displaystyle \mW_i^0 + \omega_i \displaystyle \mA_i \displaystyle \mB_i,
+    \end{align*}
+    where $\omega_i \geq 0$ represents the importance coefficient assigned to the $i$-th adapter. Weights $\omega = (\omega_1,\dots,\omega_n)$ are constrained to the scaled simplex $n \cdot \Delta_{n-1}$, satisfying $\omega_i \geq 0$ and $\sum_{i=1}^n \omega_i = n$, where $n$ denotes a number of \texttt{LoRA} adapters. This $n$-fold scaling saves the original \texttt{LoRA} magnitude, with $\omega = (1,\dots,1)=\mathbf{1}$ recovering standard \texttt{LoRA} initialization~\citep{hu2021lora}.
+
+
+    Motivated by the theoretical analysis in Appendix~\ref{appendix:theory}, \texttt{SimplexLoRA} formulates the following alternating optimization problem:
+    \begin{align}
+    \label{eq:simplex_lora}
+   \min_{\omega \in n \cdot \Delta_{n-1}} \min_{\mathcal{A}, \mathcal{B}}
+    \mathcal{L}(\omega,\mathcal{A},\mathcal{B})
+    + (\lambda / 2)\|\omega-\mathbf{1}\|_2^2,
+    \end{align}
+    where $\mathcal{A}, \mathcal{B} = \{\displaystyle \mA_i \}_{i=1}^n, \{\displaystyle \mB_i \}_{i=1}^n$ denote the sets of all LoRA adapters, $\mathcal{L}$ is the loss, and the term $(\lambda / 2)\|\omega-\mathbf{1}\|_2^2$ prevents overfitting of the importance weights $\omega$.
+
+    % \textbf{Discussion.} We solve~\eqref{eq:simplex_lora} using standard gradient-based methods, since all parameters $\omega, \mathcal{A}, \mathcal{B}$ are trainable. 
+    % The auxiliary weight vector $\omega \in \mathbb{R}^n$ introduces a negligible parameter overhead compared to the total number of model parameters.
+    % and \texttt{LoRA} adapter weights. 
+    % Moreover, optimization of $\omega$ is confined to a finite number of iterations during a short initial stage of training, after which the learned rank allocation is frozen (see the ablation study for a detailed analysis in Section~\ref{sec:ablation_study}). As a result, \texttt{SimplexLoRA} incurs almost no additional computational overhead during either training or inference when compared to standard \texttt{LoRA}.
+
+\subsection{\texttt{SimplexLoRA} Training Process}
+    The \texttt{SimplexLoRA} algorithm employs an alternating optimization scheme with three phases, repeated for \(K\) iterations.
+
+\paragraph{Phase 1. Warm-up.}
+    For $T$ steps, we perform standard \texttt{LoRA} fine-tuning by jointly optimizing the adapter parameters $\mathcal{A}, \mathcal{B}$ and the importance weights $\omega$ using gradient-based methods.
+
+\paragraph{Phase 2. Simplex projection.}
+    The weight vector $\omega$ is projected onto the scaled simplex $n \cdot \Delta_{n-1}$ via Euclidean projection \citep{6976941}:
+    $$
+        \min_{\hat{\omega} \in n \cdot \Delta_{n-1}} \|\omega - \hat{\omega}\|_2^2.
+        % \quad \text{s.t.} \quad \hat{\omega} \in n \cdot \Delta_{n-1}
+        %\hat{\omega} \ge 0,\ \sum_{i=1}^n \hat{\omega}_i = n .
+    $$
+    % This enforces the simplex constraint while staying closest to the unconstrained estimate $\omega$.
+
+    \paragraph{Phase 3. Rank update.}
+    Adapter ranks are dynamically resized while preserving the total parameter budget: $r_i^{\text{new}} = \lfloor r_0 \cdot \omega_i \rfloor$, where $r_0$ is the initial (uniform) \texttt{LoRA} rank. When ranks change, the corresponding adapter matrices are resized and reinitialized following the standard \texttt{LoRA} scheme (see Appendix~\ref{appendix:reinit}).
+
+    % Flooring ensures integer ranks without increasing the total number of parameters.
+
+% \paragraph{Phase 4. Rank scaling.}
+%     Parameter transformations based on rank differences, defined as $\Delta r_i = r_i^{\text{new}} - r_i^{\text{old}}$, are applied to the adapter matrices $A^i$ and $B^i$. When $\Delta r_i > 0$, the rank of the $i$-th adapter is expanded, whereas for $\Delta r_i < 0$, a compression of the $i$-th adapter is performed. A detailed description of the initialization scheme is provided in Appendix~\ref{appendix:reinit}.
+
+\paragraph{Repeat Phases 1--3 for $\mathbf{K}$ iterations.}
+
+\paragraph{Phase 4. Standard \texttt{LoRA} training with new ranks.}
+    After \(K\) repetitions, we perform a final update by fixing \(\omega\) to \(\mathbf{1}\) and reinitializing the adapter matrices $\mathcal{A}$ and $\mathcal{B}$. 
+    % To ensure stable variance of the gradients and activations at the start of the final training stage, we employ the Kaiming uniform initialization strategy~\citep{he2015delving}, as detailed in Appendix~\ref{appendix:reinit}. This concludes the core \texttt{SimplexLoRA} algorithm. 
+    After this stage, standard training resumes with fixed ranks, and any \texttt{LoRA}-based optimization algorithm can be applied.
+
+\paragraph{Discussion.}
+    The total number of rank updates, \(K \cdot T\), is kept small to avoid rank collapse and to ensure that the majority of training focuses on optimizing the \texttt{LoRA} adapters. In practice, \(T\) is negligible compared to the overall training duration. In the ablation study (Section~\ref{sec:ablation_study}), we analyze the sensitivity of \texttt{SimplexLoRA} to both hyperparameters \(K\) and \(T\), evaluating their impact on performance.
+
+\subsection{Motivating Example of Rank Scaling}
+    Figure~\ref{fig:final_ranks} shows an example of the final rank distribution obtained by fine-tuning DeBERTaV3\textsubscript{base} \citep{he2021debertav3} on the MRPC dataset from GLUE \citep{wang2018glue} using the proposed \texttt{SimplexLoRA} framework, where only self-attention layers are tuned. The gray line denotes the initial ranks while green and red arrows indicate rank increases and decreases, respectively. 
+
+    The learned distribution reveals a clear pattern: value projection matrices in self-attention layers consistently receive the highest ranks, indicating their critical role. Furthermore, we emphasize a key characteristic of our algorithm: rather than eliminating ranks of adapters with low weights, it reduces their magnitude. This behavior helps to mitigate the problem of underfitting.
+
+    \begin{figure}[b]
+        \centering
+        \includegraphics[width=\columnwidth]{figures/deberta-ranks.pdf}
+        \caption{Illustration of the rank distribution of \texttt{SimplexLoRA}.}
+        \label{fig:final_ranks}
+    \end{figure}
+
+
+\begin{table*}[h]
+    \caption{Comparative performance of "out-of-the-box" algorithms on DeBERTaV3\textsubscript{base}. The best results are shown in \textbf{bold}, and the second-best are \underline{underlined}. All experiment details are provided in Appendix \ref{appendix:exp_comp}.}
+    \label{tab:glue_all_adapters}
+    \begin{center}
+    \resizebox{\textwidth}{!}{
+    \begin{tabular}{l|c|ccccccc|c}
+    \multirow{2}{*}{\bf Method} & \multirow{2}{*}{\bf \small \# Params} & {\bf MNLI} & {\bf SST-2} & {\bf CoLA} & {\bf QQP } & {\bf QNLI} & {\bf RTE}  & {\bf MRPC}  & {\bf ALL} \\
+    ~ & ~ & {Acc} & {Acc} & {Mcc} & {Acc/F1} & {Acc} & {Acc} & {Acc/F1} & {Avg} \\
+    \midrule 
+    {\texttt{Full Fine-Tuning}} & {184M (100\%)} & {0.8910} & {0.9541} & {0.6806} & {0.8962/0.8644} & {0.9383} & {0.8376} & {0.8848/0.9165} & \underline{0.8689} \\
+    \midrule 
+    $\texttt{LoRA}_{r=8}$ \citep{hu2021lora} & {442K (0.24\%)} & {0.8797} & {0.9450} & {0.6913} & {0.8802/0.8437} & {0.9301} & {0.8448} & {0.8897/0.9220} & \underline{0.8696} \\
+    {$\texttt{LoHA}_{r = 8}$ \citep{hyeon2021fedpara}} & {884K (0.48\%)} & {0.8560} & {0.9392} & {0.6295} & {0.8674/0.8269} & {0.9085} & {0.8051} & {0.8628/0.9007} & {0.8440} \\
+    {$\texttt{Krona}_{r = 32}$ \citep{edalati2022krona}} & {57.6K (0.03\%)} & {0.7587} & {0.9289} & {0.5907} & {0.8275/0.7816} & {0.8605} & {0.7509} & {0.7500/0.8416} & {0.7878} \\
+    $\texttt{VERA}_{r=1024}$ \citep{kopiczko2023vera} & {1.64M (0.88\%)} & {0.8355} & {0.9404} & {0.6252} & {0.8592/0.8203} & {0.8975} & {0.7581} & {0.8529/0.8962} & {0.8317} \\
+    $\texttt{rsLoRA}_{r=8}$ \citep{kalajdzievski2023rank} & {442K (0.24\%)} & {0.8814} & {0.9564} & {0.6414} & {0.8853/0.8506} & {0.9325} & {0.8267} & {0.8750/0.9122} & {0.8624} \\
+    $\texttt{DoRA}_{r=8}$ \citep{liu2024dora} & {442K (0.24\%)} & {0.8811} & {0.9473} & {0.6748} & {0.8809/0.8451} & {0.9295} & {0.7978} & {0.8799/0.9139} & {0.8611} \\
+    \midrule
+    {$\texttt{AdaLoRA}_{r = 8}$ \citep{zhang2023adalora}} & {664K (0.36\%)} & {0.8390} & {0.9392} & {0.6222} & {0.8534/0.8083} & {0.8999} & {0.7834} & {0.8859/0.9178} & {0.8388} \\
+    $\texttt{NormAL LoRA}_{r=8}$ \citep{aastik2025normallora} & {442K (0.24\%)} & {0.8814} & {0.9328} & {0.6857} & {0.8768/0.8403} & {0.9282} & {0.8292} & {0.8870/0.9195} & {0.8645} \\
+    $\texttt{ElaLoRA}_{r=8}$ \citep{chang2025elalora} & {442K (0.24\%)} & {0.8853} & {0.9501} & {0.6638} & {0.8979/0.8628} & {0.9146} & {0.8031} & {0.8782/0.9113} & {0.8630} \\
+    $\text{FlexLoRA}_{r=8}$ \citep{wei2025flexora} & {664K (0.36\%)} & {0.8711} & {0.9557} & {0.6331} & {0.8684/0.8658} & {0.9343} & {0.8392} & {0.9014/0.9217} & {0.8656} \\
+    \midrule
+    {$\texttt{SimplexLoRA}_{r=8}$} &  {442K (0.24\%)} & {0.8984} & {0.9587} & {0.6572} & {0.9124/0.8844} & {0.9362} & {0.8339} & {0.8987/0.9289} & {\bf 0.8788} \\
+    \bottomrule
+    \end{tabular}
+    }
+    \end{center}
+\end{table*}
+
+\begin{table*}[!h]
+    \caption{Comparative results of top-performing algorithms: \texttt{LoRA} (L) and \texttt{SimplexLoRA} (S) on DeBERTaV3\textsubscript{base} and Llama 3.1 8B. Results are averaged over 3 runs with different seeds. The best results per rank are shown in \textbf{bold}. All experiment details are provided in Appendix \ref{appendix:exp_comp}.}
+    \label{tab:deberta_glue_new}
+    \label{tab:llama_glue}
+    \resizebox{\textwidth}{!}{
+    \begin{tabular}{c|c|c|ccccccc|c}    
+        \multirow{2}{*}{\bf Model} & \multirow{2}{*}{\bf Rank} & \multirow{2}{*}{\bf Method} & {\bf MNLI} & {\bf SST-2} & {\bf CoLA} & {\bf QQP } & {\bf QNLI} & {\bf RTE}  & {\bf MRPC}  & {\bf ALL} \\
+        & & & {Acc} & {Acc} & {Mcc} & {Acc/F1} & {Acc} & {Acc} & {Acc/F1} & {Avg} \\
+
+        \midrule
+        
+        \multirow{8}*{DeBERTaV3\textsubscript{base}} & \multirow{2}*{$r = 1$} & L & {0.8912} & {0.9488} & {0.6558} & {0.8905/0.8544} & {0.9250} & {0.7943} & {0.8905/0.9213} & {0.8562} \\
+        & & S & {0.8913} & {0.9576} & {0.6775} & {0.9018/0.8709} & {0.9317} & {0.8159} & {0.9093/0.9359} & {\bf 0.8690} \\
+        
+        \cmidrule{2-11}
+        
+        & \multirow{2}*{$r = 2$} & L & {0.9004} & {0.9413} & {0.6600} & {0.9077/0.8631} & {0.9369} & {0.8068} & {0.9003/0.9193} & {0.8629} \\
+        & & S & {0.8946} & {0.9608} & {0.6658} & {0.9178/0.8842} & {0.9338} & {0.8252} & {0.9103/0.9314} & {\bf 0.8717} \\
+        
+        \cmidrule{2-11}
+        
+        & \multirow{2}*{$r = 4$} & L & {0.8780} & {0.9562} & {0.6809} & {0.9153/0.8866} & {0.9582} & {0.7816} & {0.9207/0.9471} & {0.8700} \\ 
+        & & S & {0.9002} & {0.9610} & {0.6807} & {0.9244/0.8903} & {0.9358} & {0.8259} & {0.9044/0.9322} & {\bf 0.8756} \\ 
+        
+        \cmidrule{2-11}
+        
+        & \multirow{2}*{$r = 8$} & L & {0.9030} & {0.9641} & {0.6965} & {0.9092/0.8723} & {0.9449} & {0.8537} & {0.9064/0.9127} & {0.8804} \\
+        & & S & {0.9047} & {0.9619} & {0.6978} & {0.9129/0.8901} & {0.9447} & {0.8305} & {0.9267/0.9475} & {\bf 0.8826} \\ 
+        
+        \midrule
+    
+        \multirow{8}*{Llama 3.1 8B} & \multirow{2}*{$r = 1$} & L & {0.8961} & {0.9751} & {0.7015} & {0.8891/0.8370} & {0.9411} & {0.9016} & {0.9154/0.9408} & {0.8886} \\
+        & & S & {0.8861} & {0.9801} & {0.6829} & {0.8891/0.8379} & {0.9431} & {0.9204} & {0.9278/0.9404} & {\bf 0.8898} \\ 
+    
+        \cmidrule{2-11}
+    
+        & \multirow{2}*{$r = 2$} & L & {0.8996} & {0.9751} & {0.6967} & {0.8851/0.8311} & {0.9421} & {0.9154} & {0.9204/0.9441} & {0.8900} \\
+        & & S & {0.8998} & {0.9801} & {0.6981} & {0.8851/0.8316} & {0.9381} & {0.9353} & {0.9254/0.9466} & {\bf 0.8933} \\
+        
+        \cmidrule{2-11}
+    
+        & \multirow{2}*{$r = 4$} & L & {0.8993} & {0.9800} & {0.6902} & {0.8851/0.8286} & {0.9391} & {0.9154} & {0.9254/0.9462} & {0.8899} \\
+        & & S & {0.9004} & {0.9823} & {0.7069} & {0.8891/0.8325} & {0.9421} & {0.9304} & {0.9204/0.9429} & {\bf 0.8941} \\
+        
+        \cmidrule{2-11}
+    
+        & \multirow{2}*{$r = 8$} & L &
+        {0.8995} & {0.9851} & {0.6928} & {0.8851/0.8306} & {0.9421} & {0.9104} & {0.9154/0.9419} & {0.8892} \\
+        & & S & {0.9016} & {0.9851} & {0.7058} & {0.8881/0.8343} & {0.9431} & {0.9353} & {0.9204/0.9429} & {\bf 0.8952} \\
+ 
+        \bottomrule
+    \end{tabular}
+    }
+\end{table*}
+
+
+
+% \begin{table*}[h]
+%     \caption{Comparative results of top-performing algorithms: \texttt{LoRA} and \texttt{SimplexLoRA} on DeBERTa.}
+%     \label{tab:deberta_glue_new}
+%     \begin{center}
+%     \resizebox{\textwidth}{!}{
+%     \begin{tabular}{c|l|c|ccccccc|c}
+%     \multirow{2}{*}{\bf Rank} & \multirow{2}{*}{\bf Method} & \multirow{2}*{\bf \# Params} & {\bf MNLI} & {\bf SST-2} & {\bf CoLA} & {\bf QQP } & {\bf QNLI} & {\bf RTE}  & {\bf MRPC}  & {\bf ALL} \\
+%         &~ & ~ & {Acc} & {Acc} & {Mcc} & {Acc/F1} & {Acc} & {Acc} & {Acc/F1} & {Avg} \\
+%     \midrule 
+%     \multirow{2}*{$r = 1$} & \texttt{LoRA} & \multirow{2}*{0.07\%} & {0.8912} & {0.9488} & {0.6558} & {0.8905/0.8544} & {0.9250} & {0.7943} & {0.8905/0.9213} & {0.8562} \\
+%     ~ & $\texttt{SimplexLoRA}$ & ~ & {0.8913} & {0.9576} & {0.6775} & {0.9018/0.8709} & {0.9317} & {0.8159} & {0.9093/0.9359} & {\bf 0.8690} \\
+%     \midrule
+%     \multirow{2}*{$r = 2$} & \texttt{LoRA} & \multirow{2}*{0.13\%} & {0.9004} & {0.9413} & {0.6600} & {0.9077/0.8631} & {0.9369} & {0.8068} & {0.9003/0.9193} & {0.8629} \\
+%     ~ & $\texttt{SimplexLoRA}$ & ~ & {0.8946} & {0.9608} & {0.6658} & {0.9178/0.8842} & {0.9338} & {0.8252} & {0.9103/0.9314} & {\bf 0.8717} \\
+%     \midrule
+%     \multirow{2}*{$r = 4$} & \texttt{LoRA} & \multirow{2}*{0.26\%} & {0.8780} & {0.9562} & {0.6809} & {0.9153/0.8866} & {0.9582} & {0.7816} & {0.9207/0.9471} & {0.8700} \\ 
+%     ~ & $\texttt{SimplexLoRA}$ & ~ & {0.9002} & {0.9610} & {0.6807} & {0.9244/0.8903} & {0.9358} & {0.8259} & {0.9044/0.9322} & {\bf 0.8756} \\ 
+%     \midrule
+%     \multirow{2}*{$r = 8$} & \texttt{LoRA} & \multirow{2}*{0.51\%} & {0.9030} & {0.9641} & {0.6965} & {0.9092/0.8723} & {0.9449} & {0.8537} & {0.9064/0.9127} & {0.8804} \\
+%     ~ & $\texttt{SimplexLoRA}$ & ~ & {0.9047} & {0.9619} & {0.6978} & {0.9129/0.8901} & {0.9447} & {0.8305} & {0.9267/0.9475} & {\bf 0.8826} \\ 
+%     \bottomrule
+%     \end{tabular}
+%     }
+%     \end{center}
+% \end{table*}
+
+% \begin{table*}[h]
+%     \caption{Comparative results of top-performing algorithms: \texttt{LoRA} and \texttt{SimplexLoRA} on Llama.}
+%     \label{tab:llama_glue}
+%     \begin{center}
+%     \resizebox{\textwidth}{!}{
+%     \begin{tabular}{c|l|c|ccccccc|c}
+%     \multirow{2}{*}{\bf Rank} & \multirow{2}*{\bf Method} & \multirow{2}*{\bf \# Params} & {\bf MNLI} & {\bf SST-2} & {\bf CoLA} & {\bf QQP } & {\bf QNLI} & {\bf RTE}  & {\bf MRPC}  & {\bf ALL} \\
+%     & ~ & ~ & {Acc} & {Acc} & {Mcc} & {Acc/F1} & {Acc} & {Acc} & {Acc/F1} & {Avg} \\
+%     \midrule 
+
+%     \multirow{2}*{$r = 1$} & \texttt{LoRA} & \multirow{2}*{0.07\%} & {0,8961} & {0,9751} & {0,7015} & {0,8891/0,8370} & {0,9411} & {-} & {0,9154/0,9408} & {-} \\
+%     ~ & $\texttt{SimplexLoRA}$ & ~ & {0,8861} & {0,9801} & {0,6829} & {0,8891/0,8379} & {0,9431} & {0,9055} & {0,9278/0,9404} & {\bf 0,8911} \\ 
+
+%     \midrule
+
+%     \multirow{2}*{$r = 2$} & \texttt{LoRA} & \multirow{2}*{0.13\%} & {0,8996} & {0,9751} & {0,6967} & {0,8851/0,8311} & {0,9421} & {0,9154} & {0,9204/0,9441} & {0,8977} \\
+%     ~ & $\texttt{SimplexLoRA}$ & ~ & {0,8998} & {0,9801} & {0,6981} & {0,8851/0,8316} & {0,9381} & {0,9353} & {0,9254/0,9466} & {\bf 0,9008} \\
+    
+%     \midrule
+
+%     \multirow{2}*{$r = 4$} & \texttt{LoRA} & \multirow{2}*{0.26\%} & {0,8993} & {0,9800} & {0,6902} & {0,8851/0,8286} & {0,9391} & {0,9154} & {0,9254/0,9462} & {0,8980} \\
+%     ~ & $\texttt{SimplexLoRA}$ & ~ & {0,9004} & {0,9751} & {0,7069} & {0,8871/0,8321} & {0,9421} & {0,9304} & {0,9105/0,9319} & {\bf 0,8986} \\
+    
+%     \midrule
+
+%     \multirow{2}*{$r = 8$} & \texttt{LoRA} & \multirow{2}*{0.51\%} & {0,8995} & {0,9851} & {0,6928} & {0,8851/0,8306} & {0,9421} & {0,9104} & {0,9154/0,9419} & {0,8971} \\
+%     ~ & $\texttt{SimplexLoRA}$ & ~ & {0,9016} & {0,9751} & {0,6882} & {0,8881/0,8343} & {0,9431} & {0,9104} & {0,9204/0,9429} & {\bf 0,8974} \\
+    
+%     \bottomrule
+%     \end{tabular}
+%     }
+%     \end{center}
+% \end{table*}
+
+\begin{table}[h]
+    \caption{Comparative results: \texttt{LoRA} and \texttt{SimplexLoRA} on Qwen3-8B. The best results per rank are shown in \textbf{bold}. All details are provided in Appendix \ref{appendix:exp_comp}.}
+    \label{tab:qwen_math}
+    \begin{center}
+    \resizebox{0.49\textwidth}{!}{
+    \begin{tabular}{c|l|ccc|c}
+    \multirow{2}{*}{\bf Rank} & \multirow{2}{*}{\bf Method} & {\bf GSM8K} & {\bf BoolQ} & {\bf HellaSwag} & {\bf ALL} \\
+    ~ & ~ & {Acc} & {Acc} & {Acc} & {Avg} \\
+    \midrule 
+
+    \multirow{2}*{$r = 1$} & \texttt{LoRA} & {0,264} & {0,655} & {0,772} & {0,564} \\
+    ~ & $\texttt{SimplexLoRA}$ & {0,273} & {0,680} & {0,775} & {\bf 0,576} \\
+    \midrule
+
+    \multirow{2}*{$r = 2$} & \texttt{LoRA} & {0,265} & {0,662} & {0,776} & {0,568} \\
+    ~ & $\texttt{SimplexLoRA}$ & {0,273} & {0,682} & {0,791} & {\bf 0,582} \\
+    \midrule
+
+    \multirow{2}*{$r = 4$} & \texttt{LoRA} & {0,275} & {0,691} & {0,777} & {0,581} \\
+    ~ & $\texttt{SimplexLoRA}$ & {0,281} & {0,700} & {0,780} & {\bf 0,587} \\
+    \midrule
+
+    \multirow{2}*{$r = 8$} & \texttt{LoRA} & {0,279} & {0,691} & {0,782} & {0,584} \\
+    ~ & $\texttt{SimplexLoRA}$ & {0,287} & {0,699} & {0,790} & {\bf 0,592} \\
+    \bottomrule
+    \end{tabular}
+    }
+    \end{center}
+\end{table}
+
+\begin{table}[h]
+    \caption{Comparative results: \texttt{LoRA} and \texttt{SimplexLoRA} on BART-large. The best results per rank are shown in \textbf{bold}. All details are provided in Appendix \ref{appendix:exp_comp}.}
+    \label{tab:bart_xsum}
+    \begin{center}
+    \resizebox{0.49\textwidth}{!}{
+    \begin{tabular}{c|l|cc}
+    \multirow{2}{*}{\bf Rank} & \multirow{2}{*}{\bf Method} & {\bf XSum} & {\bf CNN/DailyMail} \\
+    ~ & ~ & {ROUGE-1} & {ROUGE-1} \\
+    \midrule
+    \multirow{2}*{$r = 1$} & \texttt{LoRA} & {0.372} & {0.245} \\
+    ~ & $\texttt{SimplexLoRA}$ & {\bf 0.373} & {\bf 0.249} \\
+    \midrule
+    \multirow{2}*{$r = 2$} & \texttt{LoRA} & {0.374} & {0.250} \\
+    ~ & $\texttt{SimplexLoRA}$ & {\bf 0.376} & {\bf 0.254} \\
+    \midrule
+    \multirow{2}*{$r = 4$} & \texttt{LoRA} & {0.375} & {0.255} \\
+    ~ & $\texttt{SimplexLoRA}$ & {\bf 0.378} & {\bf 0.256} \\
+    \midrule
+    \multirow{2}*{$r = 8$} & \texttt{LoRA} & {\bf 0.380} & {0.257} \\
+    ~ & $\texttt{SimplexLoRA}$ & {0.379} & {\bf 0.259} \\
+    \bottomrule
+    \end{tabular}
+    }
+    \end{center}
+\end{table}
+
+\section{Experiments}
+    We evaluate \texttt{SimplexLoRA} on a diverse set of benchmarks, including GLUE \citep{wang2018glue}, XSum \citep{narayan2018xsum}, CNN/Daily Mail \citep{chen2016cnn}, GSM8K \citep{cobbe2021gsm8k}, BoolQ \citep{clark2019boolq}, and HellaSwag \citep{zellers2019hellaswag}. The GLUE task STS-B is excluded due to (i) its regression metric requiring custom evaluation beyond default accuracy/F1 computation, and (ii) substantial overlap with QQP/MRPC semantic similarity tasks. Experiments are conducted using DeBERTaV3\textsubscript{base} \citep{he2021debertav3}, Llama~3.1~8B \citep{grattafiori2024llama3herdmodels}, Qwen3-8B \citep{yang2025qwen3technicalreport}, and BART-large \citep{lewis2019bart} models. We compare against full fine-tuning and various PEFT baselines from the PEFT library. Hardware and hyperparameters are provided in Appendix~\ref{appendix:exp_comp}.
+
+\subsection{Out-of-the-box Comparison}
+    We first benchmark our approach against a set of baselines using their default configurations and a limited number of training iterations. The selection of these methods is twofold: first, we include foundational and widely-used PEFT techniques to establish a performance floor; second, we consider state-of-the-art methods that, like \texttt{SimplexLoRA}, utilize dynamic rank allocation or advanced structural modifications. 
+    The baselines are categorized as follows:
+    
+    \textbf{Standard PEFT methods:} \texttt{LoRA}~\citep{hu2021lora}, \texttt{LoHA}~\citep{hyeon2021fedpara}, \texttt{Krona}~\citep{edalati2022krona}, \texttt{rsLoRA}~\citep{kalajdzievski2023rank}, \texttt{DoRA}~\citep{liu2024dora}, and \texttt{VERA}~\citep{kopiczko2023vera}.
+    
+    \textbf{Dynamic rank methods:} \texttt{AdaLoRA}~\citep{zhang2023adalora}, \texttt{NormAL LoRA}~\citep{aastik2025normallora}, and \texttt{ElaLoRA}~\citep{chang2025elalora}.
+
+    For a detailed description of these baselines and their design principles, see Appendix~\ref{appendix:related_work}. In this setting (Table~\ref{tab:glue_all_adapters}), where adapters are applied only to self-attention layers, full fine-tuning, standard \texttt{LoRA}, and \texttt{SimplexLoRA} emerge as the most robust methods. Other approaches require extensive hyperparameter tuning to achieve competitive performance. Consequently, we select standard \texttt{LoRA} as our primary baseline for further detailed comparison due to its widespread adoption and stability.
+
+\subsection{Comparison with LoRA}
+    Tables~\ref{tab:deberta_glue_new} and \ref{tab:llama_glue} compare \texttt{SimplexLoRA} with standard \texttt{LoRA} at multiple ranks on DeBERTaV3\textsubscript{base} and Llama~3.1~8B, with adapters inserted into all linear layers and hyperparameters tuned separately for each method. Across most GLUE tasks, \texttt{SimplexLoRA} consistently outperforms \texttt{LoRA} while maintaining the same computational cost. To assess architectural generality, we further evaluate on BART-large (XSum and CNN/DailyMail, Table~\ref{tab:bart_xsum}) and Qwen3-8B (GSM8K, BoolQ, HellaSwag, Table~\ref{tab:qwen_math}). Overall, \texttt{SimplexLoRA} matches or outperforms \texttt{LoRA} across the majority of tasks. We observe larger gains at low ranks ($r \in \{1, 4\}$), where proper parameter allocation across layers is most beneficial.
+
+
+    \begin{figure}[h]
+        \centering
+        \includegraphics[width=\columnwidth]{figures/heatmap2.png}
+        \caption{The influence of hyperparameters on SimplexLoRA performance.}
+        \label{fig:ablation}
+    \end{figure}
+
+\subsection{Ablation Study}\label{sec:ablation_study}
+    As a supplementary analysis, we perform hyperparameter grid search on MNLI with DeBERTa to assess the robustness of \texttt{SimplexLoRA} (Figure~\ref{fig:ablation}). Both \texttt{SimplexLoRA} and standard \texttt{LoRA} are trained for 2048 steps using the best configuration from the main experiments; each cell reports the validation accuracy difference between the two methods.
+    
+    The results show that \texttt{SimplexLoRA} is stable under a limited optimization budget ($K \cdot T < 100$, i.e., less than 5\% of total training). Very small values (e.g., $K=3$, $T=5$) lead to underfitting due to insufficient rank adaptation, while larger values (e.g., $K\geq10$ or $T\geq15$) tend to cause rank overfitting. Beyond these thresholds, we find that increasing the number of projection steps and inner iterations results in a performance plateau, with values showing minimal deviation from the average. This confirms the importance of keeping $K \cdot T$ low to maintain efficiency without performance loss. In all experiments, we use $K=5$ and $T=10$, which consistently yields strong performance.
+
+\section{Ethical Considerations}
+    This work studies parameter-efficient fine-tuning methods for large language models and does not introduce new data sources. All experiments are conducted on publicly available benchmarks that are widely used in the research community. We do not collect, curate, or annotate any proprietary or personal data, and our method does not involve interaction with human subjects.
+    
+    By improving the efficiency of fine-tuning through adaptive rank allocation, \texttt{SimplexLoRA} reduces the computational and memory requirements required to adapt large language models. This can lower the barrier to entry for researchers and practitioners with limited computational resources, thereby increasing accessibility to large-scale language models.
+    
+    Overall, we believe that \texttt{SimplexLoRA} contributes positively to the responsible and accessible use of large language models while adhering to established ethical research practices.
+
+\section{Limitations}
+     The limitations of the proposed strategy are as the following. First, it introduces three additional hyperparameters: the number of iterations between simplex projection steps, the total number of such projections, and the weight decay coefficient used for regularization. Second, the lack of experiments on larger-scale models limits the generalizability of our findings. Finally, a fundamental ambiguity remains during training: a small gradient norm in a layer may indicate either that the weights are well-optimized or that the gradients have vanished by the time they reach that layer.
+
+\bibliography{custom}
+
+\appendix
+
+\section{Related Work}\label{appendix:related_work}
+\subsection{Classical low-rank approaches}
+    While \texttt{LoRA} has popularized parameter-efficient fine-tuning, it is not the only method to explore low-rank or structured adaptations. Earlier approaches include \texttt{LoHA} \citep{hyeon2021fedpara}, which utilizes element-wise (Hadamard) interactions between low-rank matrices to reduce the parameter count without sacrificing expressivity, and \texttt{Krona} \citep{edalati2022krona}, which employs the Kronecker product in place of the standard matrix multiplication further enhancing parameter efficiency while maintaining model capacity.
+    
+    Since then, various methods have extended or refined the \texttt{LoRA} framework, including \texttt{VERA} \citep{kopiczko2023vera}, which reduces memory usage by sharing the $\displaystyle \mA$ and $\displaystyle \mB$ matrices across layers, and \texttt{rsLoRA} \citep{kalajdzievski2023rank}, which scales the learning rate of \texttt{LoRA} $\displaystyle \mA$ and $\displaystyle \mB$ adapters by a factor of $\alpha/\sqrt{r}$ instead of original $\alpha/r$ \citep{hu2021lora}, where $\alpha$ is a hyperparameter. These developments highlight the growing interest in flexible and efficient adaptation techniques, culminating in the emergence of dynamic \texttt{LoRA} methods.
+    
+    A notable recent approach is \texttt{DoRA} \citep{mao2024dora}, which takes a different direction by decoupling the direction and magnitude of rank-one updates. Specifically, \texttt{DoRA} rewrites the \texttt{LoRA} increment as $\Delta \displaystyle \mW = \alpha \cdot \displaystyle \vb \displaystyle \va^T$, where $\displaystyle \vb$ and $\displaystyle \va$ are unit vectors and $\alpha$ is a learned scalar. The directions are trained during an initial phase and then frozen, which reduces the number of trainable parameters and improves stability, particularly in low-resource scenarios.
+    
+    Another line of work improves \texttt{LoRA} without changing its parameterization by modifying optimization and numerical efficiency. \texttt{LoRA+} \citep{hayou2024loraplus} uses different learning rates for the adapter matrices ($\mA$ and $\mB$) to improve performance and speed. \texttt{QLoRA} \citep{dettmers2023qlora} enables memory-efficient fine-tuning of large models via 4-bit quantization (NF4, double quantization, paged optimizers) while backpropagating through frozen base weights. Both are orthogonal to our adaptive rank allocation method and can be combined with it.
+
+\subsection{Dynamic \texttt{LoRA} rank allocation}
+    This topic is of particular relevance in the context of our work, as we focus on adaptive rank learning, enabling the model to automatically adjust the capacity of each adapter during fine-tuning. It has attracted significant attention in recent research \citep{increlora, zhang2023adalora, aroma}, as exploiting dynamically changing ranks allows models to utilize newly allocated parameters more efficiently.
+
+    The SVD-like representation of \texttt{LoRA} adapters proposed in \texttt{AdaLoRA} \citep{zhang2023adalora} enables the construction of an importance score for each adapter. This importance score is used to selectively disable certain learning matrices at each fine-tuning step: if an adapter's importance score does not rank among the top-$k$ across all adapters, the corresponding diagonal matrix of singular values is set to zero. To maintain the orthogonality of the singular vector matrices $\displaystyle \mP$ and $\displaystyle \mQ$, the authors introduce a regularization term $R(\displaystyle \mP, \displaystyle \mQ)=\Vert \displaystyle \mP^T \displaystyle \mP- \displaystyle \mI \Vert^2_F+\Vert \displaystyle \mQ^T \displaystyle \mQ- \displaystyle \mI \Vert^2_F$. During training, all three matrices $\displaystyle \mP$, $\Lambda$, and $\displaystyle \mQ$ are updated simultaneously. However, this approach has several notable drawbacks. First, the need to compute the SVD of adapter matrices at each fine-tuning step introduces significant computational overhead, especially for large-scale models. The regular evaluation of importance scores and the associated regularization further increase the complexity and resource requirements of the method. As a result, \texttt{AdaLoRA} can be substantially slower and less scalable compared to other PEFT frameworks, limiting its practical applicability in scenarios where computational efficiency is critical.
+
+    Recently, several methods have proposed more efficient ways to handle rank budget. \texttt{ElaLoRA} \citep{chang2025elalora} introduces an elastic rank allocation framework that, notably, enables both rank pruning and expansion simultaneously during fine-tuning. It utilizes SVD-based adaptation and gradient-derived importance scores to reallocate the parameter budget toward more critical layers at scheduled intervals. Another recent advancement, \texttt{NormAL LoRA} \citep{aastik2025normallora}, addresses rank selection through a "Norm Adaptive Localized" approach. It employs a rank-norm regularization mechanism that promotes knowledge concentration within adapter weights, allowing the model to dynamically determine the optimal rank for each module based on its weight norm.
+
+    In a similar way, \citet{aroma} proposes a rank-one \texttt{LoRA} series representation of the increment matrix: $\Delta \displaystyle \mW = \displaystyle \vb_1\displaystyle \va_1 + \ldots + \displaystyle \vb_p \displaystyle \va_p = \begin{bmatrix}\displaystyle \mB_{p-1} & \displaystyle \vb_p\end{bmatrix}\begin{bmatrix}\displaystyle \mA_{p-1} \\ \displaystyle \va_p\end{bmatrix}$, where $p$ denotes the number of training loop iterations. This representation is applied to several layers, and after each outer loop step, a convergence criterion is evaluated: if the relative change between the $(p-1)$th and $p$th steps is sufficiently small, the training of $\Delta W$ is terminated. Notably, this approach suffers from the same limitations as \texttt{IncreLoRA}, as it also relies on changes in parameter norms to guide the adaptation process.
+
+    Compared to these works, \texttt{SimplexLoRA} does not force the ranks to strictly increase or rely on expensive SVD computations. Instead, we allow the ranks to be learned as continuous parameters, enabling the model to respond dynamically to the task's complexity. By leveraging simplex projection and weight freezing, we achieve a more direct and computationally efficient form of rank adaptation that avoids the overhead of explicit importance scoring or iterative pruning.
+
+\section{\texttt{SimplexLoRA}: theoretical justification}\label{appendix:theory}
+    Consider a loss function \(\mathcal{L}(\displaystyle \mW^1, \dots, \displaystyle \mW^n)\) for a machine learning model with \(n\) layers. In the context of fine-tuning an LLM using the \texttt{LoRA} algorithm, the optimization problem can be formulated as
+    \[
+        \min_{\mathcal{A}, \mathcal{B}} \left\{ \mathcal{L}(\mathcal{A}, \mathcal{B}) := \mathcal{L}(\displaystyle \mA^1 \displaystyle \mB^1, \dots, \displaystyle \mA^n \displaystyle \mB^n) \right\},
+    \]
+    where \(\mathcal{A}\) and \(\mathcal{B}\) denote the sets of all \texttt{LoRA} adapters.
+    To generalize this formulation, we introduce a non-negative scaling factor \(\omega_i \geq 0\) for each layer \(i\), which can be interpreted as rescaling the adapter matrix \(\displaystyle \mA^i\) by \(\omega_i\). We further constrain the vector of scaling factors \(\omega := (\omega_1, \dots, \omega_n)\) to lie on the probability simplex \(\Delta_{n-1}\), i.e., \(\sum_{i=1}^n \omega_i = 1\). The resulting optimization problem is then
+    \[
+        \min_{\mathcal{A}, \mathcal{B}} \left\{ \mathcal{L}(\omega_1 \displaystyle \mA^1 \displaystyle \mB^1, \dots, \omega_n \displaystyle \mA^n \displaystyle \mB^n) \right\}.
+    \]
+
+    Note that this reparameterization does not alter the expressive power of the model, as the scaling factors can be absorbed into the adapter matrices.
+
+    The classical assumption in the literature is that the optimized function \(\mathcal{L}\) is convex \citep{khaled2023unified} with respect to all parameters \(\{\displaystyle \mW^1, \dots, \displaystyle \mW^n\}\). While neural networks are generally non-convex, convex analysis remains highly relevant: empirical studies show that neural networks can exhibit locally convex behavior \citep{kleinberg2018alternative, zhou2019sgd}, and many non-convex optimization results build upon convex foundations \citep{hinder2020near, fatkhullin2022sharp}. Thus, the convexity assumption provides both theoretical clarity and practical utility for analyzing fine-tuning algorithms in large language models.
+
+    Therefore, if we take \(\mathcal{A}^i \cdot \mathcal{B}^i := \{0, \dots, \displaystyle \mA^i \displaystyle \mB^i, \dots, 0\}\), that is, we fine-tune only the \(i\)-th layer, then, by the convexity of \(\mathcal{L}\) (Jensen's inequality), we obtain: 
+    
+    \begin{align*}
+        &\min_{\mathcal{A}, \mathcal{B}} \left\{ \mathcal{L}(\mathcal{A}, \mathcal{B}) \right\} 
+        \\&=
+        \min_{\mathcal{A}, \mathcal{B}} \left\{
+        \mathcal{L}(\omega_1 \displaystyle \mA^1 \displaystyle \mB^1, \dots, \omega_n \displaystyle \mA^n \displaystyle \mB^n) \right\}
+        \\&=
+        \min_{\mathcal{A}, \mathcal{B}} \left\{ \mathcal{L}\left( \sum_{i=1}^n \omega_i \cdot \{0, \dots, \displaystyle \mA^i \displaystyle \mB^i, \dots, 0\} \right) \right\}
+        \\&\leq
+        \min_{\mathcal{A}, \mathcal{B}} \left\{ \sum_{i=1}^n \omega_i \mathcal{L}\left(  \mathcal{A}^i \cdot \mathcal{B}^i \right) \right\}
+        \\&=
+        \sum_{i=1}^n \omega_i \min_{\displaystyle \mA^i, \displaystyle \mB^i} \left\{ \mathcal{L}(0, \dots, \displaystyle \mA^i \displaystyle \mB^i, \dots, 0) \right\}.
+    \end{align*}
+    Thus, the original fine-tuning problem can be upper-bounded by a weighted sum of $n$ other fine-tuning problems, where only the $i$-th layer is trainable and all other layers are frozen. If we then perform an alternating minimization procedure over $\omega \in \Delta_{n-1}$, the $i$-th element of the resulting weight vector $\omega$ will be greater than the $j$-th element if and only if
+    \begin{align*}
+    \min_{\mathcal{A}^i, \mathcal{B}^i} \mathcal{L}(\mathcal{A}^i \cdot \mathcal{B}^i) \leq \min_{\mathcal{A}^j, \mathcal{B}^j} \mathcal{L}(\mathcal{A}^j \cdot \mathcal{B}^j)
+    \end{align*}
+    since otherwise, swapping their positions would yield a smaller value. Therefore, after the alternating optimization procedure $\min_{\omega \in \Delta_{n-1}}$, the layers that are better suited for fine-tuning (i.e., those with a lower minimum) will receive higher scores. This information can then be used to increase the rank of well-adapted \texttt{LoRA} layers and decrease it for "weaker" ones. This is the main idea behind the \texttt{SimplexLoRA} algorithm.
+
+    Note that to prevent \(\omega\) from degenerating into a one-hot vector, which is a common issue in simplex-constrained optimization where a single component dominates, one can apply regularization. In our implementation, we use a standard Euclidean regularization term to encourage \(\omega\) to remain closer to a uniform distribution across all components.
+
+% --- Appendix Section ---
+
+\section{Adapter Reinitialization}
+\label{appendix:reinit}
+    To ensure that the reinitialized adapters do not introduce immediate perturbations to the model's output, we follow the standard \texttt{LoRA} initialization scheme.
+    
+    $\bullet$ $\mA^i$ initialized using the Kaiming uniform distribution~\citep{he2015delving} to preserve the variance of activations:
+    %\[
+    %    \mA^i \sim U\left(-\sqrt{\frac{6}{(1 + a^2) \cdot d_{in}}}, \sqrt{\frac{6}{(1 + a^2) \cdot d_{in}}}\right),
+    %\]
+    %where $a = \sqrt{5}$.
+    %\[
+    %    \mA^i \sim U\left(-\frac{1}{\sqrt{d_{in}}}, \frac{1}{\sqrt{d_{in}}}\right),
+    %\]
+    $
+        \mA^i \sim U\left(-d_{in}^{-0,5}, d_{in}^{-0,5}\right),
+    $
+
+    $\bullet$ $\mB^i$ initialized to zero.
+
+    This combination ensures that the initial product $\mA^i \mB^i = \mathbf{0}$, maintaining the model's performance at the start of the final training stage while providing a stable gradient flow for the new parameters.
+
+\section{Simplex Projections}
+    While softmax and weighted softmax transformations are commonly used for projecting onto the simplex, we observed severe performance degradation during training when applying these methods. Their behavior is highly sensitive to temperature scaling: high temperatures tend to produce nearly one-hot distributions, whereas low temperatures result in almost uniform outputs. Such degeneracies are particularly problematic in our setting, where the goal is to efficiently allocate the rank budget across multiple adapters without inducing excessive sparsity or uniformity. For these reasons, we utilize the standard Euclidean regularization in the optimization problem formulation \eqref{eq:simplex_lora}, rather than alternatives such as KL divergence.
+
+    \begin{figure}[h]
+        \centering
+        \includegraphics[width=\columnwidth]{figures/scheduler11.pdf}
+        \caption{Scheduler for \texttt{LoRA} parameters with two phases.}
+        \label{fig:scheduler}
+    \end{figure}
+
+% --- Table 1: Out-of-the-box ---
+\begin{table}[h]
+\centering
+\caption{Hyperparameters for out-of-the-box comparison (Table~\ref{tab:glue_all_adapters}).}
+\label{tab:hp_out_of_box}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{p{0.42\columnwidth} | p{0.52\columnwidth}}
+\toprule
+\textbf{Hyperparameter} & \textbf{Value} \\
+\midrule
+Optimizer & AdamW \\
+$\beta_1, \beta_2$ & $0.9, 0.999$ \\
+Model learning rate & Tuned (PEFT) \\
+Learning rate ($\omega$) & $5$ \\
+Warmup steps & $30$ \\
+Reg. weight decay & 0 \\
+% Model weight decay & $0$ \\
+Dropout & $0.05$ \\
+Grad. accumulation & $6$ \\
+Training budget & $512$ iterations \\
+Batch size & $32$ \\
+Scheduler & Linear \\
+\midrule
+Target layers & Query, Key, Value \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% --- Table 2: DeBERTa ---
+\begin{table}[h]
+\centering
+\caption{Hyperparameters for DeBERTaV3\textsubscript{base} experiments (Table~\ref{tab:deberta_glue_new}).}
+\label{tab:hp_deberta}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{p{0.42\columnwidth} | p{0.52\columnwidth}}
+\toprule
+\textbf{Hyperparameter} & \textbf{Value / Grid} \\
+\midrule
+Optimizer & AdamW \\
+$\beta_1, \beta_2$ & $0.9, 0.999$ \\
+Model learning rate & $\{3, 5, 8, 10, 30, 50, 80, 100\} \!\times\! 10^{-5}$ \\
+Learning rate ($\omega$) & $5$ \\
+Warmup steps & $\{0, 20, 30, 50, 70, 100, 200\}$ \\
+Reg. weight decay & $\{0, 10^{0}, 10^{-1}, \dots, 10^{-6}\}$ \\
+% Model weight decay & $0$ \\
+Dropout & $0.05$ \\
+Grad. accumulation & $6$ \\
+Training budget & task-specific \\
+Batch size & task-specific \\
+Scheduler & Two-phase (Linear) \\
+\midrule
+Target layers & All linear layers \\
+\midrule
+\multicolumn{2}{l}{\textbf{Task-specific (\# epochs / batch size)}} \\
+MNLI / SST-2 / QNLI / QQP & (7 / 32), (10 / 32), (5 / 32), (5 / 32) \\
+CoLA / RTE / MRPC & (15 / 64), (50 / 64), (30 / 64) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% --- Table 3: Llama ---
+\begin{table}[h]
+\centering
+\caption{Hyperparameters for Llama~3.1~8B experiments (Table~\ref{tab:llama_glue}).}
+\label{tab:hp_llama}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{p{0.42\columnwidth} | p{0.52\columnwidth}}
+\toprule
+\textbf{Hyperparameter} & \textbf{Value / Grid} \\
+\midrule
+Optimizer & AdamW \\
+$\beta_1, \beta_2$ & $0.9, 0.999$ \\
+Model learning rate & $\{3, 5, 8, 10, 30, 50, 80, 100\} \!\times\! 10^{-5}$ \\
+Learning rate ($\omega$) & 5 \\
+Warmup steps & 50 \\
+Reg. weight decay & $\{0, 10^{0}, 10^{-1}, \dots, 10^{-6}\}$ \\
+% Model weight decay & $0$ \\
+Dropout & $0.05$ \\
+Grad. accumulation & $1$ \\
+Training budget & $1024$ iterations \\
+Batch size & $16$ \\
+Scheduler & Two-phase (Cosine) \\
+\midrule
+Target layers & All linear layers \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% --- Table 4: Qwen3-8B) ---
+\begin{table}[h]
+\centering
+\caption{Hyperparameters for Qwen3-8B experiments.}
+\label{tab:hp_qwen}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{p{0.42\columnwidth} | p{0.52\columnwidth}}
+\toprule
+\textbf{Hyperparameter} & \textbf{Value / Grid} \\
+\midrule
+Optimizer & AdamW \\
+$\beta_1, \beta_2$ & $0.9, 0.999$ \\
+Model learning rate & $\{3, 5, 8, 10, 30, 50, 80, 100\} \!\times\! 10^{-5}$ \\
+Learning rate ($\omega$) & 5 \\
+Warmup steps & 350 \\
+Reg. weight decay & $\{0, 10^{0}, 10^{-1}, \dots, 10^{-6}\}$ \\
+Dropout & $0.05$ \\
+Grad. accumulation & $1$ \\
+Training budget & $3500$ iterations \\
+Batch size & $4$ \\
+Scheduler & Two-phase (Linear) \\
+\midrule
+Target layers & All linear layers \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Scheduler}
+    To ensure that the model resumes training after freezing the weights, we employ a linear scheduler with two training phases (see Figure \ref{fig:scheduler}). The first phase includes rank training with reduced learning rate. Once rank training is complete, the learning rate is reset to zero, and the warm-up begins to train the resulting \texttt{LoRA} layers. Note, however, that the learning rate for $\omega$ is fixed during training, the scheduler exclusively adjusts the \texttt{LoRA} weights. As a result, the subsequent fine-tuning phase is functionally identical to the standard \texttt{LoRA} training process.
+    
+\section{Experimental Details}\label{appendix:exp_comp}
+    The core algorithm is implemented in PyTorch using the Huggingface library. All experiments are conducted on NVIDIA A100-SXM4-80GB GPUs. Following standard \texttt{LoRA} practice, we use the scaling factor $\alpha / r$ with $\alpha=32$ and dynamically updated ranks $r_i^{\text{new}}$ \citep{hu2021lora}. To support simplex projection and dynamic rank reallocation, we employ a modified AdamW optimizer \citep{loshchilov2017decoupled} with specialized update steps for $\omega$, rank resizing, and a custom learning rate schedule.
+    
+    Training and optimization hyperparameters for each experimental setup are summarized in Tables~\ref{tab:hp_out_of_box}, \ref{tab:hp_deberta}, \ref{tab:hp_llama} and \ref{tab:hp_qwen}. For the first table, the learning rate was either adopted from the original publications or selected via a small grid search. For the last three setups, the optimal configuration for each task was determined via an independent grid search over the specified hyperparameter ranges. All the results were averaged across 3 random seeds. 
+
+\section{Use of AI Assistants}
+    During the preparation of this work, the authors used a LLM to assist with several tasks. Specifically, the LLM was employed for code generation to create data visualization scripts, debugging existing code, and for proofreading the paper to improve grammatical accuracy and stylistic consistency. After using this tool, the authors reviewed and edited the content as needed for the final publication.
+
+\end{document}
+

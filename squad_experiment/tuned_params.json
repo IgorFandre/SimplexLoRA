@@ -1,0 +1,10 @@
+{
+    "squad": {
+        "LoRA": {"lr": 1e-3},
+        "SimplexLoRA": {"lr": 3e-4}
+    },
+    "squad_v2": {
+        "LoRA": {"lr": 1e-3},
+        "SimplexLoRA": {"lr": 5e-4}
+    }
+}

@@ -1,0 +1,12 @@
+{
+    "cnn_dailymail": {
+        "LoRA": {"lr": 1e-3},
+        "WeightLoRA": {"lr": null},
+        "SimplexLoRA": {"lr": null}
+    },
+    "xsum": {
+        "LoRA": {"lr": 1e-3},
+        "WeightLoRA": {"lr": null},
+        "SimplexLoRA": {"lr": null}
+    }
+}
