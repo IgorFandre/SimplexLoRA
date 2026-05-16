@@ -312,7 +312,11 @@ class TrainingArguments(Seq2SeqTrainingArguments):
     )
     weight_decay_w: Optional[float] = field(
         default=0.0,
-        metadata={"help": "Weight decay for LoRA"}
+        metadata={"help": "Regularization coefficient for SimplexLoRA importance weights omega (lambda in the paper)."}
+    )
+    target_modules: Optional[str] = field(
+        default=None,
+        metadata={"help": "Comma-separated PEFT target_modules override. If None, uses the model-family default in src/utils.py."}
     )
     eval_strategy: Optional[str] = field(
         default="steps",
@@ -408,53 +412,21 @@ class TrainingArguments(Seq2SeqTrainingArguments):
     )
     k: Optional[int] = field(
         default=None,
-        metadata={"help": "Number active adapters for WeightLora. Must be less or equal to num_peft_adapters."}
+        metadata={"help": "Number of active LoRA adapters (used in memory/dot-product ablations only)."}
     )
     learning_rate_w: Optional[float] = field(
         default=None,
-        metadata={"help": "Learning rate for weights in Weight LoRA"}
+        metadata={"help": "Learning rate for SimplexLoRA importance weights (omega). Paper default: 5."}
     )
-    compression_name: Optional[str] = field(
+    simplex_t: Optional[int] = field(
         default=None,
-        metadata={"help": "ICLR KAWASAKI"}
+        metadata={"help": "T in the paper: warm-up steps between simplex projections."}
     )
-    compression_rate: Optional[float] = field(
+    simplex_k: Optional[int] = field(
         default=None,
-        metadata={"help": "ICLR KAWASAKI"}
+        metadata={"help": "K in the paper: number of simplex projection iterations."}
     )
-    K_compress: Optional[int] = field(
+    lora_extension: Optional[str] = field(
         default=None,
-        metadata={"help": "ICLR KAWASAKI"}
-    )
-    b: Optional[float] = field(
-        default=None,
-        metadata={"help": "ICLR KAWASAKI"}
-    )
-    use_rand: Optional[bool] = field(
-        default=None,
-        metadata={"help": "If true, then we use random weights in WeightLoRA"}
-    )
-    use_fat: Optional[bool] = field(
-        default=None,
-        metadata={"help": "If true, then we use fatness in WeightLoRA"}
-    )
-    fat_step: Optional[int] = field(
-        default=None,
-        metadata={"help": "Fat steps for weight lora"}
-    )
-    max_fat_steps: Optional[int] = field(
-        default=None,
-        metadata={"help": "Max steps of fatting of lora. For weight lora"}
-    )
-    lora_extention: Optional[str] = field(
-        default=None,
-        metadata={"help": "How to extednd adapters in SimplexLoRA. Can be smart ot dummy"}
-    )
-    optimizer_type: Optional[str] = field(
-        default="AdamW",
-        metadata={"help": "Type of optimizer to use. Options: AdamW, GradientDiffSGD"}
-    )
-    max_batches_accumulating: Optional[int] = field(
-        default=10,
-        metadata={"help": "Maximum number of batches to use for full gradient computation in GradientDiffSGD"}
+        metadata={"help": "Rank-update strategy in SimplexLoRA. Only 'smart' is supported."}
     )

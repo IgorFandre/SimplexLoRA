@@ -1,18 +1,4 @@
-clear
-CUDA_VISIBLE_DEVICES=6 python ./glue_experiment/run_glue.py \
-    --dataset_name glue \
-    --task_name mrpc \
-    --model_name_or_path microsoft/deberta-v3-base \
-    --per_device_train_batch_size 16 \
-    --per_device_eval_batch_size 16 \
-    --gradient_accumulation_steps 6 \
-    --learning_rate 8e-3 \
-    --lr_scheduler_type linear \
-    --warmup_steps 100 \
-    --max_steps 512 \
-    --eval_steps 64 \
-    --save_steps 256 \
-    --ft_strategy VERA \
-    --lora_r 1024 \
-    --lora_dropout 0.05 \
-    --report_to wandb # none or wandb
+#!/usr/bin/env bash
+# Table 1 reproduction: VERA on DeBERTaV3-base, r=1024, 7 GLUE tasks (out-of-the-box).
+FT_STRATEGY=VERA LORA_R=1024 LEARNING_RATE=8e-3 \
+    bash "$(dirname "$0")/_run_table1_method.sh"

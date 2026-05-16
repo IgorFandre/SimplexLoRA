@@ -34,7 +34,7 @@ def main():
     training_args.metric_for_best_model = 'eval_f1'
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
-        model.config.pad_token_id = model.config.eos_token_idч
+        model.config.pad_token_id = model.config.eos_token_id
     ############################### PEFT Adapters ##############################
     all_params_before_peft, _ = utils.print_trainable_parameters(model, verbose=False)
     training_args.model_name = model_args.model_name_or_path         # for wandb
@@ -45,12 +45,6 @@ def main():
         if "attention.self" not in name and "output.dense" not in name and "intermediate.dence" not in name:
             param.requires_grad = False
     num_peft_adapters = utils.count_atapters(model, training_args.ft_strategy)
-    if training_args.ft_strategy == "WeightLoRA":
-        if training_args.use_rand: 
-            training_args.ft_strategy = "RandLoRA"
-            utils.apply_rand_weight_lora(model, num_peft_adapters, training_args.k)
-        if training_args.use_fat:
-            training_args.ft_strategy = "SimplexLoRA"
     ######################### Optimizer and Scheduler ##########################
     optimizer, scheduler = None, None
     if "tuned" in [training_args.learning_rate]: # [TODO] add more tuned params
@@ -63,42 +57,37 @@ def main():
     else:
         training_args.learning_rate = float(training_args.learning_rate)
     if training_args.ft_strategy == "SimplexLoRA":
-        weight_params, loraAB_params, other_params = [], [], []
+        weight_params, loraAB_params, lora_layers, other_params = [], [], [], []
+        for name, module in model.named_modules():
+            if isinstance(module, peft.tuners.lora.layer.LoraLayer):
+                lora_layers.append(module)
         for name, param in model.named_parameters():
             if not param.requires_grad:
                 continue
-            if "weight_lora_w" in name:
-                weight_params.append(param)
-            elif "weight_lora_A" in name or "weight_lora_B" in name:
+            if "lora_A" in name or "lora_B" in name:
                 loraAB_params.append(param)
+            if "simplex_weight" in name:
+                weight_params.append(param)
         optimizer = optimizers.SimplexAdamW(
-            [{"params" : loraAB_params, "name" : "loraAB"},
-             {"params" : other_params,  "name" : "other_params"},
-             {"params" : weight_params, "proj" : optimizers.proj_0,
-              "lr" : training_args.learning_rate_w, "name" : "weight_params"}], 
+            [
+                {"params": loraAB_params, "name": "loraAB"},
+                {"params": other_params, "name": "other_params"},
+                {
+                    "params": weight_params,
+                    "proj": optimizers.proj_simplex_euclidean,
+                    "lr": training_args.learning_rate_w,
+                    "wd": training_args.weight_decay_w,
+                    "name": "weight_params",
+                },
+            ],
+            lora_layers=lora_layers,
             lr=training_args.learning_rate,
             weight_decay=training_args.weight_decay,
             num_adapters=len(weight_params),
-            fat_step=training_args.fat_step,
-            max_fat_steps=training_args.max_fat_steps,
-            lora_extention=training_args.lora_extention,
-        )
-    elif training_args.ft_strategy == "WeightLoRA":
-        weight_params, other_params = [], []
-        for name, param in model.named_parameters():
-            if not param.requires_grad:
-                continue
-            if "weight_lora_w" in name:
-                weight_params.append(param)
-            elif "weight_lora_A" in name or "weight_lora_B" in name:
-                other_params.append(param)
-        optimizer = optimizers.WeightAdamW(
-            [{"params" : other_params, "name" : "other_params"},
-             {"params" : weight_params, "k" : training_args.k, "proj" : optimizers.proj_0,
-              "lr" : training_args.learning_rate_w, "name" : "weight_params"}], 
-            lr=training_args.learning_rate,
-            weight_decay=training_args.weight_decay,
-            fat_step=training_args.fat_step,
+            simplex_t=training_args.simplex_t,
+            simplex_k=training_args.simplex_k,
+            lora_extension=training_args.lora_extension,
+            default_lora_rank=training_args.lora_r,
         )
     else:
         optimizer = torch.optim.AdamW(
@@ -114,8 +103,8 @@ def main():
     training_args.train_proportion = training_args.trainable_params / training_args.all_params * 100 
     training_args.peft_proportion = training_args.peft_params / training_args.all_params * 100 
     os.environ.setdefault("WANDB_PROJECT", "SimplexLoRA-SQuAD")
-    if training_args.ft_strategy in ["WeightLoRA", "RandLoRA"]:
-        run_name = f"[{training_args.ft_strategy} k={training_args.k} r={training_args.lora_r}]"
+    if training_args.ft_strategy == "SimplexLoRA":
+        run_name = f"[{training_args.ft_strategy} T={training_args.simplex_t}, K={training_args.simplex_k}, r={training_args.lora_r}, wd={training_args.weight_decay}]"
     else:
         run_name = f"[{training_args.ft_strategy} r={training_args.lora_r}]"
     run_name += f" {data_args.dataset_name} lr={training_args.learning_rate}"
@@ -151,10 +140,10 @@ def main():
         train_metrics["train_samples"] = min(max_train_samples, len(train_dataset))
         train_metrics["train_memory_gb"] = torch.cuda.max_memory_allocated() / 2**30
         train_metrics["train_runtime"] /= 60
-        if training_args.ft_strategy in ["WeightLoRA", "RandLoRA", "SimplexLoRA"]:
+        if training_args.ft_strategy == "SimplexLoRA":
             i = 0
             for name, param in model.named_parameters():
-                if "weight_lora_w" in name:
+                if "simplex_weight" in name:
                     if param.sum().item() > 0 and param.requires_grad:
                         i += 1
                         if training_args.model_name == "microsoft/deberta-v3-base":

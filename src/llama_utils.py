@@ -73,16 +73,14 @@ def set_device(device_no: int): # choose GPU
     return device
 
 def count_atapters(model, peft_type):
-    if peft_type in ["LoRA", "ADALoRA", "DoRA", "rsLoRA"]:
+    if peft_type in ["LoRA", "AdaLoRA", "DoRA", "rsLoRA", "SimplexLoRA"]:
         adapter_name = "lora_A"
     elif peft_type == "LoKR":
         adapter_name = "lokr_w1"
     elif peft_type == "LoHA":
-        adapter_name = "hada_w1_a" 
+        adapter_name = "hada_w1_a"
     elif peft_type == "VERA":
         adapter_name = "vera_lambda_b"
-    elif peft_type in ["WeightLoRA", "RandLoRA"]:
-        adapter_name = "weight_lora_A"
     elif peft_type == "Full":
         adapter_name = None
     else:
@@ -709,11 +707,11 @@ def squad_preprocess(data_args, training_args, model_args):
         post_processing_function
     )
 
-def apply_rand_weight_lora(model, n, k):
+def apply_rand_simplex_lora(model, n, k):
     idxs = torch.randperm(n)[:k] 
     i = 0
     for name, param in model.named_parameters():
-        if "weight_lora_w" in name:
+        if "simplex_weight" in name:
             param.requires_grad = False
             if i not in idxs:
                 param.data = torch.tensor([0.])

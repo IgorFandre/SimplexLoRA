@@ -1,12 +1,12 @@
 {
-    "cnn_dailymail": {
-        "LoRA": {"lr": 1e-3},
-        "WeightLoRA": {"lr": null},
-        "SimplexLoRA": {"lr": null}
-    },
-    "xsum": {
-        "LoRA": {"lr": 1e-3},
-        "WeightLoRA": {"lr": null},
-        "SimplexLoRA": {"lr": null}
+    "facebook/bart-large": {
+        "xsum": {
+            "LoRA": {"lr": 5e-4},
+            "SimplexLoRA": {"lr": 5e-4}
+        },
+        "cnn_dailymail": {
+            "LoRA": {"lr": 5e-4},
+            "SimplexLoRA": {"lr": 5e-4}
+        }
     }
 }

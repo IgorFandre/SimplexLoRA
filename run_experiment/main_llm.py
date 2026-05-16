@@ -294,7 +294,7 @@ class Finetuner:
             for name, param in self.model.named_parameters():
                 if "lora_A" in name or "lora_B" in name:
                     loraAB_params.append(param)
-                if "lora_weight" in name:
+                if "simplex_weight" in name:
                     weight_params.append(param)
 
             optimizer = optimizers.SimplexAdamW(
@@ -315,9 +315,9 @@ class Finetuner:
                 lr=training_args.learning_rate,
                 weight_decay=training_args.weight_decay,
                 num_adapters=len(weight_params),
-                fat_step=self.args.fat_step,
-                max_fat_steps=self.args.mfs,
-                lora_extention=self.args.extention,
+                simplex_t=self.args.simplex_t,
+                simplex_k=self.args.simplex_k,
+                lora_extension=self.args.extension,
                 default_lora_rank=self.args.lora_r,
             )
         else:

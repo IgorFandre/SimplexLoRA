@@ -43,7 +43,7 @@ class PeftType(str, enum.Enum):
     - FOURIERFT
     - HRA
     # ADD
-    - WEIGHTLORA
+    - SIMPLEXLORA
     """
 
     PROMPT_TUNING = "PROMPT_TUNING"
@@ -65,8 +65,8 @@ class PeftType(str, enum.Enum):
     XLORA = "XLORA"
     HRA = "HRA"
     VBLORA = "VBLORA"
-    # ADD
-    WEIGHTLORA = "WEIGHTLORA"
+    # SimplexLoRA extension
+    SIMPLEXLORA = "SIMPLEXLORA"
 
 
 class TaskType(str, enum.Enum):

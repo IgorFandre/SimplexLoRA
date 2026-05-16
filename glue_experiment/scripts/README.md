@@ -11,44 +11,18 @@ Run scenario for any other adapter:
 ./run_adapter_name_glue.sh
 ```
 
-Obviously, but the name of the script matches the name of the tuner it uses.
+The name of the script matches the name of the tuner it uses.
 
-Remove cycles for simple experiments.
+Remove loops for simple experiments.
 
 ## SimplexLoRA arguments
 
-* --lora_r:
+* `--lora_r` — default LoRA rank.
+* `--simplex_t` — number of steps between rank updates (T in the paper).
+* `--simplex_k` — number of rank updates (K in the paper).
+* `--learning_rate` — learning rate for adapter matrices A, B.
+* `--learning_rate_w` — learning rate for simplex importance weights ω (paper uses 5).
+* `--ft_strategy SimplexLoRA` — activate the simplex-projected adaptive-rank algorithm.
+* `--lora_extension smart` — rank-update strategy (only "smart" is supported).
 
-    Default lora rank.
-
-* --fat_step:
-
-    Number of steps before reranking.
-
-* --max_fat_steps:
-    
-    Number of rerankings.
-
-* --learning_rate:
-
-    learning rate for all params.
-
-* --learning_rate_w 5e0:
-    
-    Learning rate for lora weights.
-
-#### Don't change these params if you don't know what they do, use other scripts instead:
-
-* --ft_strategy:
-
-    Name of the tuner. Should be WeightLoRA if you want run SimplexLoRA.
-
-* --lora_extention:
-
-    Type of weight matrix update. Only smart update implemented.
-
-* --use_fat:
-
-    Flag that tells whether to change ranks at all. In SimplexLoRA, ranks always must be changed.
-
-These are the main arguments that affect lora implementation, for other params explanation check /src/config.
+Other PEFT parameters are documented in `src/config.py`.

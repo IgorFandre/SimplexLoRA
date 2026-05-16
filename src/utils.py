@@ -14,9 +14,6 @@ def get_run_name(args, parser, tuning=False):
         "n_epoches", "lr", "weight_decay", "rotate", "scale_bound",
         "weight_init", "ns_steps",
     ]
-    if getattr(args, 'optimizer', None) in ["taia", "adam-sania"]:
-        ignore_args_tuning.append("scale")
-    
     defaults = vars(parser.parse_args([]))
 
     # Helper to abbreviate parameter names and values
@@ -27,8 +24,8 @@ def get_run_name(args, parser, tuning=False):
             "weight_decay": "wd",
             "weight_decay_w": "wdw",
             "learning_rate_w": "lrw",
-            "max_fat_steps": "mfs",
-            "fat_step": "fs",
+            "simplex_k": "K",
+            "simplex_t": "T",
             "max_seq_length": "msl",
             "max_eval_samples": "mes",
             "gradient_accumulation_steps": "gas",
@@ -183,16 +180,14 @@ def set_device(device_no: int):
     return device
 
 def count_atapters(model, peft_type):
-    if peft_type in ["LoRA", "ADALoRA", "DoRA", "rsLoRA", "WeightLoRA", "SimplexLoRA"]:
+    if peft_type in ["LoRA", "AdaLoRA", "DoRA", "rsLoRA", "SimplexLoRA"]:
         adapter_name = "lora_A"
     elif peft_type == "LoKR":
         adapter_name = "lokr_w1"
     elif peft_type == "LoHA":
-        adapter_name = "hada_w1_a" 
+        adapter_name = "hada_w1_a"
     elif peft_type == "VERA":
         adapter_name = "vera_lambda_b"
-    elif peft_type in ["WeightLoRA", "RandLoRA"]:
-        adapter_name = "weight_lora_A"
     elif peft_type == "Full":
         adapter_name = None
     else:
@@ -207,11 +202,11 @@ def count_atapters(model, peft_type):
     
     return num_adapters
 
-def apply_rand_weight_lora(model, n, k):
+def apply_rand_simplex_lora(model, n, k):
     idxs = torch.randperm(n)[:k] 
     i = 0
     for name, param in model.named_parameters():
-        if "weight_lora_w" in name:
+        if "simplex_weight" in name:
             param.requires_grad = False
             if i not in idxs:
                 param.data = torch.tensor([0.])
@@ -242,7 +237,7 @@ def get_peft_arguments(training_args):
             r                   = training_args.lora_r,
             vera_dropout        = training_args.lora_dropout
         )
-    elif training_args.ft_strategy == "ADALoRA":
+    elif training_args.ft_strategy == "AdaLoRA":
         peft_args = peft.AdaLoraConfig(
             target_r            = training_args.lora_r,
         )
@@ -260,19 +255,23 @@ def get_peft_arguments(training_args):
             lora_dropout        = training_args.lora_dropout,
             use_rslora          = True,
         )
-    elif training_args.ft_strategy in ["WeightLoRA", "SimplexLoRA"]:
+    elif training_args.ft_strategy == "SimplexLoRA":
         peft_args = peft.LoraConfig(
             r                   = training_args.lora_r,
             lora_alpha          = training_args.lora_alpha,
             lora_dropout        = training_args.lora_dropout,
-            use_weight_lora     = True,
+            use_simplex_lora     = True,
         )
     elif training_args.ft_strategy == "Full":
         return None
     else:
         raise ValueError(f"Incorrect FT type {training_args.ft_strategy}!")
 
-    if "deberta" in training_args.model.lower():
+    if getattr(training_args, "target_modules", None):
+        peft_args.target_modules = [m.strip() for m in training_args.target_modules.split(",") if m.strip()]
+        return peft_args
+
+    if "deberta" in training_args.model_name.lower():
         peft_args.target_modules = [
             "query_proj",
             "key_proj",
@@ -280,7 +279,7 @@ def get_peft_arguments(training_args):
             "intermediate.dense",
             "output.dense",
         ]
-    elif "bart" in training_args.model.lower():
+    elif "bart" in training_args.model_name.lower():
         peft_args.target_modules = [
             "q_proj",
             "k_proj",
@@ -292,7 +291,7 @@ def get_peft_arguments(training_args):
             "fc1",
             "fc2",
         ]
-    elif "llama" in training_args.model.lower():
+    elif "llama" in training_args.model_name.lower():
         peft_args.target_modules = [
             "q_proj",
             "k_proj",
@@ -303,7 +302,7 @@ def get_peft_arguments(training_args):
             "down_proj",
             "lm_head",
         ]
-    elif "qwen" in training_args.model.lower():
+    elif "qwen" in training_args.model_name.lower():
         peft_args.target_modules = [
             "q_proj",
             "k_proj",
@@ -314,13 +313,13 @@ def get_peft_arguments(training_args):
             "down_proj",
             "lm_head",
         ]
-    elif "distilbert-base" in training_args.model.lower():
+    elif "distilbert-base" in training_args.model_name.lower():
         peft_args.target_modules = [
             "q_lin",
             "k_lin",
             "v_lin",
         ]
-    elif "flan" in training_args.model.lower() or "t5" in training_args.model.lower():
+    elif "flan" in training_args.model_name.lower() or "t5" in training_args.model_name.lower():
         peft_args.target_modules = [
             "v",
             "o",

@@ -27,14 +27,7 @@ def parse_args():
         type=str,
         default="adamw",
         help="Name of the optimizer to use",
-        choices=[
-            "adamw",
-            "soap",
-            "shampoo",
-            "sgd",
-            "adam-sania",
-            "muon",
-        ],
+        choices=["adamw"],
     )
     parser1.add_argument("--ft_strategy", type=str, default="LoRA", help="Finetuning strategy")
     args1, _ = parser1.parse_known_args()
@@ -92,40 +85,11 @@ def parse_args():
     parser.add_argument(
         "--wd", "--weight_decay", default=0, type=float, help="weight decay"
     )  # tuneed param
-    if args1.optimizer not in ["shampoo", "sgd"]:
-        parser.add_argument("--beta1", default=0.9, type=float, help="First momentum")
-        parser.add_argument(
-            "--beta2", default=0.999, type=float, help="Second momentum"
-        )
-        parser.add_argument("--eps", default=1e-8, type=float, help="Epsilon for Adam")
+    parser.add_argument("--beta1", default=0.9, type=float, help="First momentum")
+    parser.add_argument("--beta2", default=0.999, type=float, help="Second momentum")
+    parser.add_argument("--eps", default=1e-8, type=float, help="Epsilon for Adam")
 
-    if args1.optimizer in ["shampoo", "sgd", "muon"]:
-        parser.add_argument(
-            "--momentum", default=0.9, type=float, help="First momentum"
-        )
-
-    if args1.optimizer in ["soap"]:
-        parser.add_argument(
-            "--shampoo_beta",
-            default=-1,
-            type=float,
-            help="momentum for SOAP. if -1, the equals to beta2",
-        )
-    if args1.optimizer in ["shampoo", "soap", "diag-hvp"]:
-        parser.add_argument(
-            "--update_freq",
-            default=1,
-            type=int,
-            help="Freqiensy to update Q for Shampoo and SOAP",
-        )
-    if args1.optimizer in ["muon"]:
-        parser.add_argument(
-            "--ns_steps", default=10, type=int, help="Number of the NS steps algo"
-        )
-        parser.add_argument(
-            "--adamw_lr", default=None, type=float, help="lr for adam in "
-        )
-    if args1.ft_strategy.lower() in ["simplexlora", "weightlora"]:
+    if args1.ft_strategy.lower() == "simplexlora":
         parser.add_argument(
             "--k", "--K", default=None, type=int, help="Number of active LoRA adapters"
         )
@@ -144,25 +108,23 @@ def parse_args():
             help="weight decay for weight params",
         )
         parser.add_argument(
-            "--mfs",
-            "--max_fat_steps",
+            "--simplex_k",
             type=int,
             default=None,
-            help="Projection steps of WeightLoRA",
+            help="K in the paper: number of simplex projection iterations.",
         )
-    if args1.ft_strategy.lower() in ["simplexlora"]:
         parser.add_argument(
-            "--fat_step",
+            "--simplex_t",
             type=int,
             default=None,
-            help="Projection step of WeightLoRA+",
+            help="T in the paper: warm-up steps between simplex projections.",
         )
         parser.add_argument(
-            "--extention",
+            "--extension",
             type=str,
             default="smart",
-            help="LoRA extention type for WeightLoRA+",
-            choices=["smart", "dummy", "restart"],
+            help="Rank-update strategy in SimplexLoRA (only 'smart' is supported).",
+            choices=["smart"],
         )
 
     ### Problem Specific Arguments

@@ -41,7 +41,7 @@ if is_bnb_available():
             init_lora_weights: bool = True,
             use_rslora: bool = False,
             use_dora: bool = False,
-            use_weight_lora: bool = False,
+            use_simplex_lora: bool = False,
             **kwargs,
         ) -> None:
             super().__init__()
@@ -57,7 +57,7 @@ if is_bnb_available():
                 init_lora_weights=init_lora_weights,
                 use_rslora=use_rslora,
                 use_dora=use_dora,
-                use_weight_lora=use_weight_lora,
+                use_simplex_lora=use_simplex_lora,
             )
 
         def merge(self, safe_merge: bool = False, adapter_names: Optional[list[str]] = None) -> None:
@@ -163,7 +163,7 @@ if is_bnb_available():
                     self.lora_B[adapter].weight @ self.lora_A[adapter].weight,
                     False,
                 ) * self.scaling[adapter]
-            if self.use_weight_lora[adapter]:
+            if self.use_simplex_lora[adapter]:
                 output = output * self.lora_weight[adapter]
 
             return output
@@ -202,7 +202,7 @@ if is_bnb_available():
                 # layer output
                 sub_batch = x[sub_batch_indices_list[i]]
                 output = lora_B(lora_A(dropout(sub_batch))) * scaling
-                if self.use_weight_lora[active_adapter]:
+                if self.use_simplex_lora[active_adapter]:
                     output = output * self.lora_weight[active_adapter]
                 if requires_conversion:
                     output = output.to(expected_dtype)
@@ -241,7 +241,7 @@ if is_bnb_available():
 
                     if not self.use_dora[active_adapter]:
                         output = lora_B(lora_A(dropout(x))) * scaling
-                        if self.use_weight_lora[active_adapter]:
+                        if self.use_simplex_lora[active_adapter]:
                             output = output * self.lora_weight[active_adapter]
                     else:
                         x = dropout(x)
@@ -301,7 +301,7 @@ if is_bnb_4bit_available():
             init_lora_weights: bool = True,
             use_rslora: bool = False,
             use_dora: bool = False,
-            use_weight_lora: bool = False,
+            use_simplex_lora: bool = False,
             **kwargs,
         ) -> None:
             super().__init__()
@@ -317,7 +317,7 @@ if is_bnb_4bit_available():
                 init_lora_weights=init_lora_weights,
                 use_rslora=use_rslora,
                 use_dora=use_dora,
-                use_weight_lora=use_weight_lora,
+                use_simplex_lora=use_simplex_lora,
             )
 
         def merge(self, safe_merge: bool = False, adapter_names: Optional[list[str]] = None) -> None:
@@ -418,7 +418,7 @@ if is_bnb_4bit_available():
                     self.lora_B[adapter].weight @ self.lora_A[adapter].weight,
                     False,
                 ) * self.scaling[adapter]
-            if self.use_weight_lora[adapter]:
+            if self.use_simplex_lora[adapter]:
                 output = output * self.lora_weight[adapter]
 
             return output
@@ -455,7 +455,7 @@ if is_bnb_4bit_available():
                 # layer output
                 sub_batch = x[sub_batch_indices_list[i]]
                 output = lora_B(lora_A(dropout(sub_batch))) * scaling
-                if self.use_weight_lora[active_adapter]:
+                if self.use_simplex_lora[active_adapter]:
                     output = output * self.lora_weight[active_adapter]
                 if requires_conversion:
                     output = output.to(expected_dtype)
@@ -499,7 +499,7 @@ if is_bnb_4bit_available():
 
                     if not self.use_dora[active_adapter]:
                         output = lora_B(lora_A(dropout(x))) * scaling
-                        if self.use_weight_lora[active_adapter]:
+                        if self.use_simplex_lora[active_adapter]:
                             output = output * self.lora_weight[active_adapter]
                     else:
                         x = dropout(x)

@@ -36,7 +36,7 @@ class AwqLoraLinear(torch.nn.Module, LoraLayer):
         lora_dropout: float = 0.0,
         init_lora_weights: bool = True,
         use_rslora: bool = False,
-        use_weight_lora: bool = False,
+        use_simplex_lora: bool = False,
         **kwargs,
     ):
         super().__init__()
@@ -48,7 +48,7 @@ class AwqLoraLinear(torch.nn.Module, LoraLayer):
 
         self._active_adapter = adapter_name
         self.update_layer(adapter_name, r, lora_alpha, lora_dropout, 
-                          init_lora_weights, use_weight_lora=use_weight_lora) 
+                          init_lora_weights, use_simplex_lora=use_simplex_lora) 
 
     def forward(self, x: torch.Tensor):
         result = self.quant_linear_module(x)
@@ -70,7 +70,7 @@ class AwqLoraLinear(torch.nn.Module, LoraLayer):
                 x = x.to(lora_A.weight.dtype)
 
             output = lora_B(lora_A(dropout(x)))
-            if self.use_weight_lora[active_adapter]:
+            if self.use_simplex_lora[active_adapter]:
                 lora_weight = self.lora_weight[active_adapter]
                 output = lora_weight * output
             if requires_conversion:

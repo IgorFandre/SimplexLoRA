@@ -50,12 +50,6 @@ def main():
     #         param.requires_grad = False
 
     num_peft_adapters = utils.count_atapters(model, training_args.ft_strategy)
-    if training_args.ft_strategy == "WeightLoRA":
-        if training_args.use_rand: 
-            training_args.ft_strategy = "RandLoRA"
-            utils.apply_rand_weight_lora(model, num_peft_adapters, training_args.k)
-        if training_args.use_fat:
-            training_args.ft_strategy = "SimplexLoRA"
     training_args.label_names = ["labels"] # peft and compute_metrics() problem
     ######################### Optimizer and Scheduler ##########################
     optimizer, scheduler = None, None
@@ -81,7 +75,7 @@ def main():
         for name, param in model.named_parameters():
             if "lora_A" in name or "lora_B" in name:
                 loraAB_params.append(param)
-            if "lora_weight" in name:
+            if "simplex_weight" in name:
                 weight_params.append(param)
 
         optimizer = optimizers.SimplexAdamW(
@@ -102,9 +96,9 @@ def main():
             lr=training_args.learning_rate,
             weight_decay=training_args.weight_decay,
             num_adapters=len(weight_params),
-            fat_step=training_args.fat_step,
-            max_fat_steps=training_args.max_fat_steps,
-            lora_extention=training_args.lora_extention,
+            simplex_t=training_args.simplex_t,
+            simplex_k=training_args.simplex_k,
+            lora_extension=training_args.lora_extension,
             default_lora_rank=training_args.lora_r,
         )
         ######################################################
@@ -119,7 +113,7 @@ def main():
             max_steps = math.ceil(training_args.num_train_epochs * num_update_steps_per_epoch)
 
         ######################################################
-        calib_iters = training_args.max_fat_steps * training_args.fat_step
+        calib_iters = training_args.simplex_k * training_args.simplex_t
         #scheduler1 = torch.optim.lr_scheduler.ConstantLR(optimizer, factor=0.1, total_iters=[calib_iters], verbose=True)
         if calib_iters > 0:
             scheduler1 = torch.optim.lr_scheduler.LinearLR(optimizer, start_factor=0.001, total_iters=calib_iters, verbose=True)
@@ -139,23 +133,6 @@ def main():
                     num_training_steps=max_steps - calib_iters,
                     scheduler_specific_kwargs={'verbose': True}.update(training_args.lr_scheduler_kwargs),
                 )
-    elif training_args.ft_strategy == "WeightLoRA":
-        weight_params, other_params = [], []
-        for name, param in model.named_parameters():
-            if not param.requires_grad:
-                continue
-            if "weight_lora_w" in name:
-                weight_params.append(param)
-            elif "weight_lora_A" in name or "weight_lora_B" in name:
-                other_params.append(param)
-        optimizer = optimizers.WeightAdamW(
-            [{"params" : other_params, "name" : "other_params"},
-             {"params" : weight_params, "k" : training_args.k, "proj" : optimizers.proj_0,
-              "lr" : training_args.learning_rate_w, "name" : "weight_params"}], 
-            lr=training_args.learning_rate,
-            weight_decay=training_args.weight_decay,
-            fat_step=training_args.fat_step,
-        )
     else:
         optimizer = torch.optim.AdamW(
             model.parameters(),
@@ -171,7 +148,7 @@ def main():
     training_args.peft_proportion = training_args.peft_params / training_args.all_params * 100 
     os.environ.setdefault("WANDB_PROJECT", "SimplexLoRA-GLUE")
     if training_args.ft_strategy in ["SimplexLoRA", ]:
-        run_name = f"[{training_args.ft_strategy} fs={training_args.fat_step}, mfs={training_args.max_fat_steps}, r={training_args.lora_r}, wd={training_args.weight_decay}]"
+        run_name = f"[{training_args.ft_strategy} T={training_args.simplex_t}, K={training_args.simplex_k}, r={training_args.lora_r}, wd={training_args.weight_decay}]"
     else:
         run_name = f"[{training_args.ft_strategy} r={training_args.lora_r}]"
     if model_args.model_name_or_path == "meta-llama/Meta-Llama-3.1-8B":
@@ -212,10 +189,25 @@ def main():
         train_metrics["train_samples"] = min(max_train_samples, len(train_dataset))
         train_metrics["train_memory_gb"] = torch.cuda.max_memory_allocated() / 2**30
         train_metrics["train_runtime"] /= 60
-        if training_args.ft_strategy in ["WeightLoRA", "RandLoRA", "SimplexLoRA"]:
+        if training_args.ft_strategy == "SimplexLoRA":
+            omega_vals = []
+            for name, param in model.named_parameters():
+                if "simplex_weight" in name:
+                    omega_vals.append(param.detach().flatten())
+            if omega_vals:
+                omegas = torch.cat(omega_vals).float().cpu()
+                probs = (omegas.clamp(min=1e-12) / omegas.clamp(min=1e-12).sum())
+                train_metrics["omega_entropy"] = float(-(probs * probs.log()).sum())
+                train_metrics["omega_max"] = float(omegas.max())
+                train_metrics["omega_min"] = float(omegas.min())
+                train_metrics["omega_l2_to_one"] = float(((omegas - 1.0) ** 2).sum().sqrt())
+                train_metrics["final_lora_params"] = sum(
+                    p.numel() for n, p in model.named_parameters()
+                    if ("lora_A" in n or "lora_B" in n) and p.requires_grad
+                )
             i = 0
             for name, param in model.named_parameters():
-                if "lora_weight" in name:
+                if "simplex_weight" in name:
                     if param.sum().item() > 0 and param.requires_grad:
                         i += 1
                         if training_args.model_name == "microsoft/deberta-v3-base":

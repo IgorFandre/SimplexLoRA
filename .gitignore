@@ -1,1 +1,60 @@
-venv
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+*.egg
+.eggs/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments
+venv/
+.venv/
+env/
+.env
+
+# Notebooks
+.ipynb_checkpoints/
+
+# Experiment artifacts
+wandb/
+runs/
+outputs/
+checkpoints/
+*.ckpt
+*.bin
+*.safetensors
+
+# Logs
+logs/*.log
+logs/*.txt
+*.log
+
+# Datasets / caches
+data/
+cache/
+.cache/
+~/.cache/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editors
+.idea/
+.vscode/
+*.swp
+
+# LaTeX build artifacts
+*.aux
+*.bbl
+*.blg
+*.fdb_latexmk
+*.fls
+*.log
+*.out
+*.synctex.gz
+*.toc

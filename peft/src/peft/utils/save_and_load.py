@@ -208,8 +208,8 @@ def get_peft_model_state_dict(
             "base_model.vblora_vector_bank." + adapter_name
         ]
     # ADD
-    elif config.peft_type == PeftType.WEIGHTLORA:
-        to_return = {k: state_dict[k] for k in state_dict if "weight_lora_" in k}
+    elif config.peft_type == PeftType.SIMPLEXLORA:
+        to_return = {k: state_dict[k] for k in state_dict if "lora_" in k or "simplex_weight" in k}
     else:
         raise ValueError(f"Unknown PEFT type passed: {config.peft_type}")
 
@@ -350,7 +350,7 @@ def set_peft_model_state_dict(
         PeftType.FOURIERFT,
         PeftType.HRA,
         PeftType.VBLORA,
-        PeftType.WEIGHTLORA,
+        PeftType.SIMPLEXLORA,
     ):
         peft_model_state_dict = {}
         parameter_prefix = {
@@ -367,7 +367,7 @@ def set_peft_model_state_dict(
             PeftType.FOURIERFT: "fourierft_",
             PeftType.HRA: "hra_",
             PeftType.VBLORA: "vblora_",
-            PeftType.WEIGHTLORA: "weight_lora_",
+            PeftType.SIMPLEXLORA: "lora_",
         }[config.peft_type]
         if config.peft_type == PeftType.VBLORA and config.save_only_topk_weights:
             num_vectors, _ = model.vblora_vector_bank[adapter_name].shape

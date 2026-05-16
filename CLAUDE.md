@@ -2,7 +2,7 @@
 
 ## Project
 
-Research code for **SimplexLoRA** paper (draft at [`main.tex`](main.tex), ACL review template, anonymized link `https://anonymous.4open.science/r/SimplexLoRA-D4BC`). Adaptive-rank LoRA variant: trains per-adapter scalar weights (`lora_weight` `ParameterDict` on each `LoraLayer`) and periodically extends/redistributes rank across the layer simplex (`lora_extention: smart|dummy`, controlled by `fat_step` / `max_fat_steps`). Repo state: research-grade, being refactored for conference submission. Repo will be linked from the paper.
+Research code for **SimplexLoRA** paper (draft at [`main.tex`](main.tex), ACL review template, anonymized link `https://anonymous.4open.science/r/SimplexLoRA-D4BC`). Adaptive-rank LoRA variant: trains per-adapter scalar weights (`lora_weight` `ParameterDict` on each `LoraLayer`) and periodically extends/redistributes rank across the layer simplex (`lora_extension: smart|dummy`, controlled by `simplex_t` / `simplex_k`). Repo state: research-grade, being refactored for conference submission. Repo will be linked from the paper.
 
 Three experiment surfaces:
 
@@ -16,7 +16,7 @@ Method (per paper): per-adapter scalar `ω_i ≥ 0` on scaled simplex `n·Δ_{n-
 
 Tables to reproduce: out-of-the-box DeBERTa GLUE (Tab 1), LoRA-vs-SimplexLoRA on DeBERTa + Llama 3.1 8B at ranks {1,2,4,8} (Tab 2), Qwen3-8B on GSM8K/BoolQ/HellaSwag (Tab 3), BART-large on XSum + CNN/DailyMail (Tab 4), MNLI/DeBERTa K×T ablation heatmap.
 
-Vendored HF `peft` (`./peft/`) — `pip install ./peft`. Custom adapter logic lives in `peft/src/peft/tuners/lora/layer.py` (`use_weight_lora`, `lora_weight`).
+Vendored HF `peft` (`./peft/`) — `pip install ./peft`. Custom adapter logic lives in `peft/src/peft/tuners/lora/layer.py` (`use_simplex_lora`, `simplex_weight` ParameterDict, `simplex_lora_w/A/B` keys; `PeftType.SIMPLEXLORA`).
 
 Baselines compared in scripts: LoRA, AdaLoRA, DoRA, rsLoRA, LoHa, LoKr, VeRA, Full FT.
 
@@ -51,7 +51,7 @@ Top-level shortcut: `./run_glue_experiments.sh` (DeBERTa SimplexLoRA on RTE + Lo
 - `--lora_r --lora_alpha --lora_dropout` — standard LoRA hparams
 - `--learning_rate_w` — separate LR for per-adapter scalar weights
 - `--weight_decay_w` — separate WD for adapter scalar weights
-- `--use_fat --fat_step --max_fat_steps --lora_extention {smart,dummy}` — SimplexLoRA rank-redistribution schedule
+- `--simplex_t` (T) `--simplex_k` (K) `--lora_extension smart` — SimplexLoRA rank-update schedule
 - `--learning_rate tuned` — pulls task hparams from `tuned_params.json` in the experiment dir
 
 Tuned hparams: `{glue,nlg,squad}_experiment/tuned_params.json`.
@@ -62,7 +62,7 @@ Tuned hparams: `{glue,nlg,squad}_experiment/tuned_params.json`.
 src/
   config.py         ModelArguments / DataTrainingArguments / TrainingArguments (HfArgumentParser dataclasses, GLUE task keys)
   utils.py          PEFT-config factory per ft_strategy, run-name helper, param counting, seed
-  optimizers.py     custom optimizers (AdamW variants, GradientDiffSGD, taia, adam-sania)
+  optimizers.py     custom optimizers (SimplexAdamW + Euclidean simplex projection)
   llama_utils.py    LLaMA-specific PEFT wiring
 peft/               vendored HuggingFace PEFT fork with SimplexLoRA + scalar-weight changes in tuners/lora/layer.py
 glue_experiment/    run_glue.py + utils_glue.py + scripts/{deberta,llama3} + tuned_params.json
@@ -88,18 +88,14 @@ rank_chart.png      paper figure (top-level)
 Refactoring + conference-prep pass. Priorities in rough order:
 
 1. **Make repo paper-linkable** — clean entry points, reproducible scripts for every table/figure in the paper, README pointing to them.
-2. **Naming hygiene** — `# ICLR KAWASAKI` help strings on `compression_*` / `K_compress` / `b` flags (`src/config.py:417–432`), typo `lora_extention` (should be `extension`).
-3. **Dead-code sweep** — `compression_*`, `K_compress`, `b`, `use_rand`, `taia`/`adam-sania` optimizer branches: confirm which are paper-relevant vs leftover.
 4. **Vendored `peft/` slim-down** — keep only the SimplexLoRA-relevant deltas, document them in `peft/README.md` or a top-level patch note.
 5. **Tuned hparams** — ensure `tuned_params.json` in each surface matches what the paper reports; add a script to regenerate them.
 6. **Reproducibility** — pin seeds in default scripts (currently `seed in {18, 52, 1917}` etc.), document expected metrics per task.
 
 ### Known rough edges
 
-- `glue_experiment/run_glue.py:53–58` and parallel blocks in `nlg`/`squad` runners do silent strategy rewrites between adapter families — needs a comment or refactor.
-- `src/config.py:411–415`: `k` / `learning_rate_w` doc strings still reference the predecessor name; rewrite for SimplexLoRA.
-- `additional_experiments/figures/tmp.pdf` — stray artifact.
-- LLM runner (`run_experiment/main_llm.py:284`) is the only place `ft_strategy == "SimplexLoRA"` branches in the LLM path — verify parity with the GLUE/NLG/SQuAD branches.
+- `ft_strategy` string `"AdaLoRA"` is the canonical capitalization (matches paper); `"LoKR"`, `"LoHA"`, `"VERA"` retained for backward script compatibility.
+- `tuned_params.json` still needs full audit per Tab 1–4 hp tables (task #8).
 
 ## Rules
 
@@ -107,9 +103,10 @@ Refactoring + conference-prep pass. Priorities in rough order:
 - **Track current work**: keep the "Work direction" section above up to date.
 - **Vendored peft**: edit `./peft/src/peft/tuners/lora/layer.py` for adapter changes; reinstall with `pip install ./peft` after edits.
 - **No global installs**: always use the project venv.
-- **No WeightLoRA mentions** in user-facing docs/README/paper artifacts. Internal code symbols can stay until refactor lands.
+- **No WeightLoRA mentions** anywhere. All symbols renamed to SimplexLoRA equivalents (`simplex_lora_w/A/B`, `use_simplex_lora`, `simplex_weight`, `PeftType.SIMPLEXLORA`).
 - **Conference prep**: every experiment script must be runnable end-to-end from a clean checkout with documented expected output.
 
 ## Changelog
 
 - **2026-05-14**: CLAUDE.md initialized for conference-prep refactor pass.
+- **2026-05-14**: Code cleanup pass — renamed `fat_step`/`max_fat_steps` → `simplex_t`/`simplex_k` (paper T/K), normalized `ADALoRA` → `AdaLoRA`, dropped legacy `--mfs` short flag, run-name short codes `fs`/`mfs` → `T`/`K`.

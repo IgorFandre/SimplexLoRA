@@ -57,8 +57,8 @@ class LoraLayer(BaseTunerLayer):
         self._caches: dict[str, Any] = {}
         self.ephemeral_gpu_offload: bool = ephemeral_gpu_offload
         self.kwargs = kwargs
-        self.use_weight_lora: dict[str, bool] = {} # for WeightLoRA
-        self.lora_weight = torch.nn.ParameterDict({}) # for WeightLoRA
+        self.use_simplex_lora: dict[str, bool] = {} # for SimplexLoRA
+        self.simplex_weight = torch.nn.ParameterDict({}) # for SimplexLoRA
 
         base_layer = self.get_base_layer()
         if isinstance(base_layer, nn.Linear):
@@ -104,7 +104,7 @@ class LoraLayer(BaseTunerLayer):
 
     def update_layer(
         self, adapter_name, r, lora_alpha, lora_dropout, init_lora_weights, 
-        use_rslora, use_dora: bool = False, use_weight_lora: bool = False
+        use_rslora, use_dora: bool = False, use_simplex_lora: bool = False
     ):
         # This code works for linear layers, override for other layer types
         if r <= 0:
@@ -147,13 +147,13 @@ class LoraLayer(BaseTunerLayer):
         else:
             self.use_dora[adapter_name] = False
 
-        if use_weight_lora:
-            self.lora_weight[adapter_name] = torch.nn.Parameter(torch.empty(1))
-            nn.init.ones_(self.lora_weight[adapter_name])
-            self.adapter_layer_names = self.adapter_layer_names[:] + ("lora_weight",)
-            self.use_weight_lora[adapter_name] = True
+        if use_simplex_lora:
+            self.simplex_weight[adapter_name] = torch.nn.Parameter(torch.empty(1))
+            nn.init.ones_(self.simplex_weight[adapter_name])
+            self.adapter_layer_names = self.adapter_layer_names[:] + ("simplex_weight",)
+            self.use_simplex_lora[adapter_name] = True
         else:
-            self.use_weight_lora[adapter_name] = False
+            self.use_simplex_lora[adapter_name] = False
 
         self.set_adapter(self.active_adapters)
 
@@ -433,7 +433,7 @@ class LoraLayer(BaseTunerLayer):
 
     def _update_lora_rank_QR(self, new_rank, adapter_name):
         self.update_layer(adapter_name, new_rank, self.lora_alpha[adapter_name], self.lora_dropout[adapter_name].p, True, False, False, False)
-        self.use_weight_lora[adapter_name] = True
+        self.use_simplex_lora[adapter_name] = True
         # # lora_A: r x m, lora_B: n x r, W (base): n x m
         # # A: m x r, B: r x n, W (base): n x m
         # lora_A = self.lora_A[adapter_name].weight.data.T
@@ -512,7 +512,7 @@ class LoraLayer(BaseTunerLayer):
         # New update
         device = self.lora_A[adapter_name].weight.device
         self.update_layer(adapter_name, new_rank, self.lora_alpha[adapter_name], self.lora_dropout[adapter_name].p, True, False, False, False)
-        self.lora_weight[adapter_name].data = torch.tensor(1., requires_grad=False, device=device)
+        self.simplex_weight[adapter_name].data = torch.tensor(1., requires_grad=False, device=device)
 
         # Old update
         # self._merge_delta_with_base(adapter_name)
@@ -527,7 +527,7 @@ class LoraLayer(BaseTunerLayer):
         #     self.lora_A[adapter_name].weight.data = torch.randn((m, new_rank), requires_grad=bool(new_rank > 0), device=device)
         #     self.lora_B[adapter_name].weight.data = torch.zeros((new_rank, n), requires_grad=bool(new_rank > 0), device=device)
 
-        # self.lora_weight[adapter_name].data = torch.tensor(1., requires_grad=False, device=device)
+        # self.simplex_weight[adapter_name].data = torch.tensor(1., requires_grad=False, device=device)
         # self.r[adapter_name] = new_rank
 
         # if new_rank == 0:
@@ -560,7 +560,7 @@ class Linear(nn.Module, LoraLayer):
         init_lora_weights: Union[bool, str] = True,
         use_rslora: bool = False,
         use_dora: bool = False,
-        use_weight_lora: bool = False,
+        use_simplex_lora: bool = False,
         **kwargs,
     ) -> None:
         super().__init__()
@@ -576,7 +576,7 @@ class Linear(nn.Module, LoraLayer):
             init_lora_weights=init_lora_weights,
             use_rslora=use_rslora,
             use_dora=use_dora,
-            use_weight_lora=use_weight_lora
+            use_simplex_lora=use_simplex_lora
         )
         self.is_target_conv_1d_layer = is_target_conv_1d_layer
 
@@ -699,12 +699,12 @@ class Linear(nn.Module, LoraLayer):
             weight_B = weight_B.float()
 
         output_tensor = transpose(weight_B @ weight_A, self.fan_in_fan_out) * self.scaling[adapter]
-        if self.use_weight_lora[adapter]:
-            weight_lora_w = self.lora_weight[adapter]
+        if self.use_simplex_lora[adapter]:
+            simplex_lora_w = self.simplex_weight[adapter]
             if cast_to_fp32:
-                weight_lora_w = weight_lora_w.float()
-            output_tensor *= weight_lora_w
-            self.lora_weight[adapter].data = weight_lora_w.to(dtype)
+                simplex_lora_w = simplex_lora_w.float()
+            output_tensor *= simplex_lora_w
+            self.simplex_weight[adapter].data = simplex_lora_w.to(dtype)
 
         if cast_to_fp32:
             output_tensor = output_tensor.to(dtype=dtype)
@@ -741,8 +741,8 @@ class Linear(nn.Module, LoraLayer):
                 x = x.to(lora_A.weight.dtype)
 
                 if not self.use_dora[active_adapter]:
-                    if self.use_weight_lora[active_adapter]:
-                        lora_w = self.lora_weight[active_adapter]
+                    if self.use_simplex_lora[active_adapter]:
+                        lora_w = self.simplex_weight[active_adapter]
                         # print(lora_A.weight.shape, lora_B.weight.shape, x.shape, self.get_base_layer().weight.shape)
                         result = result + lora_w * lora_B(lora_A(dropout(x))) * scaling
                     else:

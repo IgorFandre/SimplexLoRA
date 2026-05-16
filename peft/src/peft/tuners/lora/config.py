@@ -145,7 +145,7 @@ class LoraConfig(PeftConfig):
             ranks. Right now, DoRA only supports linear and Conv2D layers. DoRA introduces a bigger overhead than pure
             LoRA, so it is recommended to merge weights for inference. For more information, see
             https://arxiv.org/abs/2402.09353.
-        use_weight_lora (`bool`):
+        use_simplex_lora (`bool`):
             [TODO]
         layer_replication (`List[Tuple[int, int]]`):
             Build a new stack of layers by stacking the original model layers according to the ranges specified. This
@@ -292,7 +292,7 @@ class LoraConfig(PeftConfig):
             )
         },
     )
-    use_weight_lora: bool = field(
+    use_simplex_lora: bool = field(
         default=False,
         metadata={
             "help": (

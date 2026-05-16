@@ -427,9 +427,9 @@ class SimplexAdamW(optim.Optimizer):
         correct_bias: bool = True,
         no_deprecation_warning: bool = True,
         num_adapters: int = 36,
-        lora_extention: str = "smart",
-        fat_step: int = 10,
-        max_fat_steps: int = 3,
+        lora_extension: str = "smart",
+        simplex_t: int = 10,
+        simplex_k: int = 3,
         default_lora_rank: int = 16
     ):
         if not no_deprecation_warning:
@@ -461,12 +461,12 @@ class SimplexAdamW(optim.Optimizer):
         self.lora_ranks = [default_lora_rank] * num_adapters
         self.default_lora_rank = default_lora_rank
 
-        if lora_extention not in ["smart"]:
-            raise ValueError(f"Wrong lora_extention: {lora_extention}")
-        self.lora_extention = lora_extention
+        if lora_extension not in ["smart"]:
+            raise ValueError(f"Wrong lora_extension: {lora_extension}")
+        self.lora_extension = lora_extension
 
-        self.fat_step = fat_step
-        self.max_fat_steps = max_fat_steps
+        self.simplex_t = simplex_t
+        self.simplex_k = simplex_k
 
     @torch.no_grad()
     def step(self, closure: Callable = None):
@@ -481,7 +481,7 @@ class SimplexAdamW(optim.Optimizer):
             loss = closure()
  
         ######################## StoIHT step for lora weights #########################
-        if self.max_fat_steps > 0:
+        if self.simplex_k > 0:
             # weight_params group
             group = list(filter(lambda group: group["name"] == "weight_params", self.param_groups))[0]
 
@@ -502,7 +502,7 @@ class SimplexAdamW(optim.Optimizer):
                 w_vector_old.append(p.data.item())
 
 
-            if group["w_step"] % self.fat_step == 0:
+            if group["w_step"] % self.simplex_t == 0:
                 w_vector_old = torch.tensor(w_vector_old)
 
                 # print(f"before proj w_vector = {w_vector_old}")
@@ -573,7 +573,7 @@ class SimplexAdamW(optim.Optimizer):
 
                 state["step"] += 1
 
-                if group["name"] == "loraAB" and state["step"] % self.fat_step == 0 and self.max_fat_steps > 0:
+                if group["name"] == "loraAB" and state["step"] % self.simplex_t == 0 and self.simplex_k > 0:
                     lora_rank_update = True
                     continue
 
@@ -601,19 +601,19 @@ class SimplexAdamW(optim.Optimizer):
         # print("="*100)
         # print("A mean grad:", np.mean([torch.norm(layer.lora_A[layer._active_adapter[0]].weight.grad).item() for layer in self.lora_layers]))
         # print("B mean grad:", np.mean([torch.norm(layer.lora_B[layer._active_adapter[0]].weight.grad).item() for layer in self.lora_layers]))
-        # print("w mean grad:", np.mean([torch.norm(layer.lora_weight[layer._active_adapter[0]].grad).item() for layer in self.lora_layers]))
+        # print("w mean grad:", np.mean([torch.norm(layer.simplex_weight[layer._active_adapter[0]].grad).item() for layer in self.lora_layers]))
 
         ############################ Rank update for lor a layers #############################
         if not lora_rank_update:
             return loss
         
-        self.max_fat_steps -= 1
+        self.simplex_k -= 1
 
         for j, layer_idx in enumerate(self.chosen_layers):
             layer = self.lora_layers[layer_idx]
             adapter_name = layer._active_adapter[0]
 
-            if self.max_fat_steps == 0:
+            if self.simplex_k == 0:
                 layer._final_lora_rank_update(self.lora_ranks[j], adapter_name)
                 
                 group = list(filter(lambda group: group["name"] == "loraAB", self.param_groups))[0]
@@ -640,404 +640,3 @@ class SimplexAdamW(optim.Optimizer):
 
         return loss
 
-class WeightAdamW(optim.Optimizer):
-    """
-    Implements Adam algorithm with weight decay for Weight Lora adapter
-
-    Parameters:
-        params (`Iterable[nn.parameter.Parameter]`):
-            Iterable of parameters to optimize or dictionaries defining parameter groups.
-        lr (`float`, *optional*, defaults to 0.001):
-            The learning rate to use.
-        betas (`Tuple[float,float]`, *optional*, defaults to `(0.9, 0.999)`):
-            Adam's betas parameters (b1, b2).
-        eps (`float`, *optional*, defaults to 1e-06):
-            Adam's epsilon for numerical stability.
-        weight_decay (`float`, *optional*, defaults to 0.0):
-            Decoupled weight decay to apply.
-        correct_bias (`bool`, *optional*, defaults to `True`):
-            Whether or not to correct bias in Adam (for instance, in Bert TF repository they use `False`).
-        no_deprecation_warning (`bool`, *optional*, defaults to `False`):
-            A flag used to disable the deprecation warning (set to `True` to disable the warning).
-    """
-
-    def __init__(
-        self,
-        params,
-        lr: float = 1e-3,
-        betas: tuple[float, float] = (0.9, 0.999),
-        eps: float = 1e-6,
-        weight_decay: float = 0.0,
-        correct_bias: bool = True,
-        no_deprecation_warning: bool = True,
-    ):
-        if not no_deprecation_warning:
-            warnings.warn(
-                "This implementation of AdamW is deprecated and will be removed in a future version. Use the PyTorch"
-                " implementation torch.optim.AdamW instead, or set `no_deprecation_warning=True` to disable this"
-                " warning",
-                FutureWarning,
-            )
-        # require_version("torch>=1.5.0")  # add_ with alpha
-        if lr < 0.0:
-            raise ValueError(f"Invalid learning rate: {lr} - should be >= 0.0")
-        if not 0.0 <= betas[0] < 1.0:
-            raise ValueError(
-                f"Invalid beta parameter: {betas[0]} - should be in [0.0, 1.0)"
-            )
-        if not 0.0 <= betas[1] < 1.0:
-            raise ValueError(
-                f"Invalid beta parameter: {betas[1]} - should be in [0.0, 1.0)"
-            )
-        if not 0.0 <= eps:
-            raise ValueError(f"Invalid epsilon value: {eps} - should be >= 0.0")
-        defaults = {
-            "lr": lr,
-            "betas": betas,
-            "eps": eps,
-            "weight_decay": weight_decay,
-            "correct_bias": correct_bias,
-        }
-        super().__init__(params, defaults)
-
-    @torch.no_grad()
-    def step(self, closure: Callable = None):
-        """
-        Performs a single optimization step.
-
-        Arguments:
-            closure (`Callable`, *optional*): A closure that reevaluates the model and returns the loss.
-        """
-        loss = None
-        if closure is not None:
-            loss = closure()
-
-        for group in self.param_groups:
-            if group["name"] != "weight_params":
-                ############################ Adam Step #############################
-                for p in group["params"]:
-                    if p.grad is None:
-                        continue
-                    grad = p.grad
-                    if grad.is_sparse:
-                        raise RuntimeError(
-                            "Adam does not support sparse gradients, please consider SparseAdam instead"
-                        )
-
-                    state = self.state[p]
-                    # State initialization
-                    if len(state) == 0:
-                        state["step"] = 0
-                        # Exponential moving average of gradient values
-                        state["exp_avg"] = torch.zeros_like(p)
-                        # Exponential moving average of squared gradient values
-                        state["exp_avg_sq"] = torch.zeros_like(p)
-
-                    exp_avg, exp_avg_sq = state["exp_avg"], state["exp_avg_sq"]
-                    beta1, beta2 = group["betas"]
-
-                    state["step"] += 1
-
-                    exp_avg.mul_(beta1).add_(grad, alpha=(1.0 - beta1))
-                    exp_avg_sq.mul_(beta2).addcmul_(grad, grad, value=1.0 - beta2)
-                    denom = exp_avg_sq.sqrt().add_(group["eps"])
-
-                    step_size = group["lr"]
-                    if group["correct_bias"]:  # No bias correction for Bert
-                        bias_correction1 = 1.0 - beta1 ** state["step"]
-                        bias_correction2 = 1.0 - beta2 ** state["step"]
-                        step_size = (
-                            step_size * math.sqrt(bias_correction2) / bias_correction1
-                        )
-
-                    p.addcdiv_(exp_avg, denom, value=-step_size)
-                    if group["weight_decay"] > 0.0:
-                        p.add_(p, alpha=(-group["lr"] * group["weight_decay"]))
-            else:
-                ######################## StoIHT step for w #########################
-                w_vector = []
-                w_grad = []
-                do_proj = False
-                for p in group["params"]:
-                    if p.grad is None:
-                        continue
-                    state = self.state[p]
-                    if len(state) == 0:
-                        state["step"] = 0
-                    state["step"] += 1
-                    if state["step"] < group["max_fat_steps"]:
-                        p.add_(p.grad, alpha=-group["lr"])
-                        w_grad.append(p.grad.item())
-                        w_vector.append(p.data.item())
-                        do_proj = True
-                
-                if do_proj:
-                    j = 0
-                    w_grad = torch.tensor(w_grad)
-                    if torch.linalg.norm(w_grad).item() > 1e-10:
-                        w_vector = torch.tensor(w_vector)
-                        w_vector = group["proj"](w_vector, group["k"])
-                        for p in group["params"]:
-                            if p.grad is None:
-                                continue
-                            p.data = torch.tensor([w_vector[j]], device=p.device)
-                            j += 1
-            ####################################################################
-        return loss
-
-
-class WeightAdamW_old(optim.Optimizer):
-    """
-    Implements Adam algorithm with weight decay for Weight Lora adapter
-
-    Parameters:
-        params (`Iterable[nn.parameter.Parameter]`):
-            Iterable of parameters to optimize or dictionaries defining parameter groups.
-        lr (`float`, *optional*, defaults to 0.001):
-            The learning rate to use.
-        betas (`Tuple[float,float]`, *optional*, defaults to `(0.9, 0.999)`):
-            Adam's betas parameters (b1, b2).
-        eps (`float`, *optional*, defaults to 1e-06):
-            Adam's epsilon for numerical stability.
-        weight_decay (`float`, *optional*, defaults to 0.0):
-            Decoupled weight decay to apply.
-        correct_bias (`bool`, *optional*, defaults to `True`):
-            Whether or not to correct bias in Adam (for instance, in Bert TF repository they use `False`).
-        no_deprecation_warning (`bool`, *optional*, defaults to `False`):
-            A flag used to disable the deprecation warning (set to `True` to disable the warning).
-    """
-
-    def __init__(
-        self,
-        params,
-        lr: float = 1e-3,
-        betas: tuple[float, float] = (0.9, 0.999),
-        eps: float = 1e-6,
-        weight_decay: float = 0.0,
-        correct_bias: bool = True,
-        no_deprecation_warning: bool = True,
-        calculate_w_step: int = 1,
-        k: int = 100,
-        approx=approx_0,
-        proj=proj_0_old,
-    ):
-        if not no_deprecation_warning:
-            warnings.warn(
-                "This implementation of AdamW is deprecated and will be removed in a future version. Use the PyTorch"
-                " implementation torch.optim.AdamW instead, or set `no_deprecation_warning=True` to disable this"
-                " warning",
-                FutureWarning,
-            )
-        # require_version("torch>=1.5.0")  # add_ with alpha
-        if lr < 0.0:
-            raise ValueError(f"Invalid learning rate: {lr} - should be >= 0.0")
-        if not 0.0 <= betas[0] < 1.0:
-            raise ValueError(
-                f"Invalid beta parameter: {betas[0]} - should be in [0.0, 1.0)"
-            )
-        if not 0.0 <= betas[1] < 1.0:
-            raise ValueError(
-                f"Invalid beta parameter: {betas[1]} - should be in [0.0, 1.0)"
-            )
-        if not 0.0 <= eps:
-            raise ValueError(f"Invalid epsilon value: {eps} - should be >= 0.0")
-        defaults = {
-            "lr": lr,
-            "betas": betas,
-            "eps": eps,
-            "weight_decay": weight_decay,
-            "correct_bias": correct_bias,
-        }
-        self.k = k
-        self.approx = approx
-        self.proj = proj
-        self.calculate_w_step = calculate_w_step
-        super().__init__(params, defaults)
-
-    @torch.no_grad()
-    def step(self, closure: Callable = None):
-        """
-        Performs a single optimization step.
-
-        Arguments:
-            closure (`Callable`, *optional*): A closure that reevaluates the model and returns the loss.
-        """
-        loss = None
-        if closure is not None:
-            loss = closure()
-
-        for group in self.param_groups:
-            w_data = []
-            w_grad = []
-            sum = 0
-            for p in group["params"]:
-                if p.grad is None:
-                    continue
-                if p.data.shape == torch.Size([1]):
-                    # print(f"Before w step: w: {p.data.item()}, grad_w = {p.grad.item()}")
-                    w_data.append(p.data.item())
-                    w_grad.append(p.grad.item())
-                    continue
-
-                grad = p.grad
-                if grad.norm() > 0:
-                    sum += 1
-                if grad.is_sparse:
-                    raise RuntimeError(
-                        "Adam does not support sparse gradients, please consider SparseAdam instead"
-                    )
-
-                state = self.state[p]
-                # State initialization
-                if len(state) == 0:
-                    state["step"] = 0
-                    # Exponential moving average of gradient values
-                    state["exp_avg"] = torch.zeros_like(p)
-                    # Exponential moving average of squared gradient values
-                    state["exp_avg_sq"] = torch.zeros_like(p)
-
-                exp_avg, exp_avg_sq = state["exp_avg"], state["exp_avg_sq"]
-                beta1, beta2 = group["betas"]
-
-                state["step"] += 1
-
-                exp_avg.mul_(beta1).add_(grad, alpha=(1.0 - beta1))
-                exp_avg_sq.mul_(beta2).addcmul_(grad, grad, value=1.0 - beta2)
-                denom = exp_avg_sq.sqrt().add_(group["eps"])
-
-                step_size = group["lr"]
-                if group["correct_bias"]:  # No bias correction for Bert
-                    bias_correction1 = 1.0 - beta1 ** state["step"]
-                    bias_correction2 = 1.0 - beta2 ** state["step"]
-                    step_size = (
-                        step_size * math.sqrt(bias_correction2) / bias_correction1
-                    )
-
-                p.addcdiv_(exp_avg, denom, value=-step_size)
-                if group["weight_decay"] > 0.0:
-                    p.add_(p, alpha=(-group["lr"] * group["weight_decay"]))
-
-            # print(f"There are {sum} non-null gradients")
-            ######################## StoIHT step for w #########################
-            # w_i = w_i / (w_i + eps)
-            w_data = torch.tensor(w_data)
-            w_grad = torch.tensor(w_grad)
-            if w_grad.norm() > 0:
-                b_t = w_data - group["lr"] * w_grad
-                # b_t = w_data - w_grad
-                Gamma_t = self.approx(b_t, self.k)
-                w_data = self.proj(b_t, Gamma_t)
-                for a in w_data:
-                    print(a)
-                i = 0
-                for p in group["params"]:
-                    if p.data.shape == torch.Size([1]):
-                        p.data = torch.tensor([w_data[i]], device=p.device)
-                        i += 1
-                        # print(f"i={i}, p.data={p.data}")
-                        # print(f"After w step: w: {p.data.item()}")
-                # print("$"*60)
-            ####################################################################
-        return loss
-
-
-from math import ceil
-
-
-class Rand:
-    def __init__(self, compressor_params: dict = {"compression_rate": 0.1}) -> None:
-        self.compression_rate = compressor_params["compression_rate"]
-        self.used_coordinates = []
-        self.K = 0
-
-    def get_probs(self, x: torch.Tensor):
-        return torch.ones_like(x)
-
-    def compress(self, x: torch.Tensor):
-        d = x.shape[0]
-        m = ceil(self.compression_rate * d)
-        x_flatten = x.reshape(-1)
-        probs = self.get_probs(x_flatten)
-        idxs = torch.multinomial(probs, m)
-        x_flatten[~idxs] = 0
-        self.used_coordinates = idxs.tolist() + self.used_coordinates
-        self.used_coordinates = self.used_coordinates[: self.K * m]
-        return 1.0 / self.compression_rate * x_flatten.reshape(x.shape)
-
-
-class Banlast(Rand):
-    def __init__(self, compressor_params: dict = {"compression_rate": 0.1, "K": 7}):
-        super().__init__(compressor_params)
-        self.K = compressor_params["K"]
-
-    def get_probs(self, x: torch.Tensor):
-        probs = torch.ones_like(x)
-        probs[self.used_coordinates] = 0.0
-        if probs.sum().item() == 0:
-            probs = torch.ones_like(x)
-        return probs
-
-
-class KAWASAKI(Rand):
-    def __init__(
-        self,
-        compressor_params: dict = {
-            "compression_rate": 0.1,
-            "K": 7,
-            "b": 2.0,
-            "proj": None,
-        },
-    ):
-        super().__init__(compressor_params)
-        self.K = compressor_params["K"]
-        self.b = compressor_params["b"]
-        self.proj = compressor_params["proj"]
-
-    def get_probs(self, x: torch.Tensor):
-        probs = torch.ones_like(x)
-        num_used_coordinates = torch.Tensor(
-            [self.used_coordinates.count(i) for i in range(x.shape[0])]
-        ).to(x.device)
-        probs /= self.b**num_used_coordinates
-        if self.proj is not None:
-            probs = self.proj(probs)
-        return probs
-
-
-class QSGD(optim.Optimizer):
-    def __init__(
-        self, params, lr=0.01, compression_name: str = None, compressor_params=None
-    ):
-        if lr < 0.0:
-            raise ValueError("Invalid learning rate: {}".format(lr))
-        defaults = dict(lr=lr)
-        super(QSGD, self).__init__(params, defaults)
-        if compression_name not in ["Rand", "BanLast", "KAWASAKI", None]:
-            raise ValueError(f"Wrong compression name {compression_name}")
-        self.compression_name = compression_name
-        self.compressor_params = compressor_params
-
-    def step(self, closure: Callable = None):
-        loss = None
-        if closure is not None:
-            loss = closure()
-        for group in self.param_groups:
-            for p in group["params"]:
-                if p.grad is None:
-                    continue
-                state = self.state[p]
-                if len(state) == 0:
-                    if self.compression_name == "Rand":
-                        state["compressor"] = Rand(self.compressor_params)
-                    elif self.compression_name == "BanLast":
-                        state["compressor"] = Banlast(self.compressor_params)
-                    elif self.compression_name == "KAWASAKI":
-                        state["compressor"] = KAWASAKI(self.compressor_params)
-                    else:
-                        state["compressor"] = None
-                if state["compressor"] is not None:
-                    grad = state["compressor"].compress(p.grad.data)
-                    p.data -= group["lr"] * grad
-                else:
-                    p.data -= group["lr"] * p.grad.data
-        return loss
