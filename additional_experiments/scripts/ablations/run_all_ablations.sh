@@ -4,6 +4,8 @@
 # are listed but commented out -- enable after the corresponding flags are
 # implemented in src/config.py + peft fork.
 set -euo pipefail
+: "${CUDA_VISIBLE_DEVICES:=0}"
+export CUDA_VISIBLE_DEVICES
 HERE="$(dirname "$0")"
 
 bash "$HERE/p0_1_r0_sweep.sh"

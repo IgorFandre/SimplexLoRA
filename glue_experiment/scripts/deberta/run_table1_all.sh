@@ -4,6 +4,8 @@
 # rsLoRA, DoRA, AdaLoRA, SimplexLoRA. NormAL LoRA, ElaLoRA, FlexLoRA are not
 # implemented here -- numbers reported in the paper are taken from the original works.
 set -euo pipefail
+: "${CUDA_VISIBLE_DEVICES:=0}"
+export CUDA_VISIBLE_DEVICES
 HERE="$(dirname "$0")"
 
 run_method () {
